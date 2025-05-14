@@ -1,0 +1,23 @@
+[[commands]]
+cmd_type = "IMBUE_VERIFY"
+name = "imbue_verify"
+args = { is_verifier = true }
+run_if_initial_code_created = false
+run_if_patch_applied = false
+run_if_commit_created = false
+run_if_task_description_updated = false
+run_if_ignore_comment_added = false
+
+[[commands]]
+cmd_type = "NO_CODE"
+name = "no_code"
+args = {}
+run_if_initial_code_created = false
+run_if_patch_applied = false
+run_if_commit_created = false
+run_if_task_description_updated = true
+run_if_ignore_comment_added = false
+
+[[commands]]
+cmd_type = "VALIDATE_VERSIONED_CONFIG"
+name = "versioned config"
