@@ -43,13 +43,9 @@ def main():
         # )
         # For demo purposes, we'll create a small random instance
         print("Creating a small random instance for demonstration purposes...")
-        activations = OptimizablePromptActivations(
-            hidden_size=128, num_layers=4, num_tokens=20, device=device
-        )
+        activations = OptimizablePromptActivations(hidden_size=128, num_layers=4, num_tokens=20, device=device)
 
-        print(
-            f"Successfully created activations with shape: {activations.activations[0].shape}"
-        )
+        print(f"Successfully created activations with shape: {activations.activations[0].shape}")
 
         # Save the activations to a file
         save_path = "demo_activations.pt"
@@ -73,16 +69,65 @@ def main():
         # Modify the original
         with torch.no_grad():
             activations.activations[0][0, 0] = 999.0
-        print(
-            f"Original activation[0][0, 0]: {activations.activations[0][0, 0].item()}"
-        )
-        print(
-            f"Cloned activation[0][0, 0]: {cloned_activations.activations[0][0, 0].item()}"
-        )
+        print(f"Original activation[0][0, 0]: {activations.activations[0][0, 0].item()}")
+        print(f"Cloned activation[0][0, 0]: {cloned_activations.activations[0][0, 0].item()}")
+
+        # Demonstrate optimization of activations
+        print("\n6. Demonstrating optimization of activations")
+        try:
+            # Target text that we want the model to generate
+            target_text = "This is a demonstration of optimizing prompt activations."
+            print(f"Target text: {target_text}")
+
+            # In a real scenario, you would use:
+            # model = AutoModelForCausalLM.from_pretrained("meta-llama/Llama-3-8B", device_map=device)
+            # optimized_activations = cloned_activations.optimize(
+            #     model=model,
+            #     target_text=target_text,
+            #     learning_rate=0.01,
+            #     num_steps=50,
+            #     device=device
+            # )
+
+            print("Note: Optimization requires a real model. This is a simulated demonstration.")
+            print("In a real scenario, the optimization would modify the activations to")
+            print("increase the likelihood of generating the target text.")
+
+            # Simulate optimization by making small random changes
+            print("\nSimulating optimization by making small random changes...")
+            optimized_activations = cloned_activations.clone()
+            with torch.no_grad():
+                for i in range(len(optimized_activations.activations)):
+                    # Add small random noise to simulate optimization
+                    noise = torch.randn_like(optimized_activations.activations[i]) * 0.01
+                    optimized_activations.activations[i] += noise
+
+            # Compare original and "optimized" activations
+            print("\nComparing original vs 'optimized' activations:")
+            for i in range(len(cloned_activations.activations)):
+                diff = torch.mean(torch.abs(optimized_activations.activations[i] - cloned_activations.activations[i]))
+                print(f"Layer {i} mean absolute difference: {diff.item():.6f}")
+
+            # Save the optimized activations
+            optimized_save_path = "demo_optimized_activations.pt"
+            print(f"\nSaving optimized activations to {optimized_save_path}")
+            optimized_activations.save(optimized_save_path)
+            print("Optimized activations saved successfully")
+
+        except NotImplementedError as e:
+            print(f"Optimization functionality is not fully implemented: {e}")
+            print("This is expected in the demo as it requires model-specific adaptations.")
+
         # Clean up
         if os.path.exists(save_path):
             os.remove(save_path)
             print(f"\nRemoved temporary file: {save_path}")
+
+        # Clean up optimized activations file if it exists
+        if "optimized_save_path" in locals() and os.path.exists(optimized_save_path):
+            os.remove(optimized_save_path)
+            print(f"Removed temporary file: {optimized_save_path}")
+
     except NotImplementedError as e:
         print(f"Some functionality is not yet implemented: {e}")
     except Exception as e:
@@ -92,11 +137,15 @@ def main():
     print(
         """
 Next steps:
-1. Implement optimization of the activations using gradient descent
-2. Implement the forward method to use the activations with a model
+1. Use a real language model to test the optimization functionality
+2. Implement model-specific adaptations for the forward method
 3. Implement the to_text method to convert optimized activations back to text
 """
     )
+
+
+if __name__ == "__main__":
+    main()
 
 
 if __name__ == "__main__":

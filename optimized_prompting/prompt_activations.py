@@ -200,6 +200,133 @@ class OptimizablePromptActivations(nn.Module):
         # to find a text prompt that produces activations close to our optimized ones
         raise NotImplementedError("Converting optimized activations back to text is not yet implemented")
 
+    def optimize(
+            self,
+            model: nn.Module,
+            target_text: str,
+            learning_rate: float = 0.01,
+            num_steps: int = 100,
+            device: Optional[torch.device] = None,
+            verbose: bool = True,
+        ) -> "OptimizablePromptActivations":
+            """
+            Optimize the activations using gradient descent to produce a target output.
+    
+            This method uses gradient descent to modify the stored activations
+            to maximize the likelihood of generating the target text when used
+            with the provided model.
+    
+            Args:
+                model: The model to use for optimization
+                target_text: The target text to optimize towards
+                learning_rate: Learning rate for optimization
+                num_steps: Number of optimization steps
+                device: The device to use for computation
+                verbose: Whether to print progress information
+    
+            Returns:
+                Self, with optimized activations
+            """
+            if device is None:
+                device = self.device
+    
+            # Ensure model is in evaluation mode
+            model.eval()
+            model.to(device)
+    
+            # Tokenize the target text
+            tokenizer = AutoTokenizer.from_pretrained(model.config._name_or_path)
+            target_ids = tokenizer(target_text, return_tensors="pt").input_ids.to(device)
+    
+            # Create optimizer
+            optimizer = torch.optim.Adam(self.activations, lr=learning_rate)
+    
+            # Optimization loop
+            for step in range(num_steps):
+                optimizer.zero_grad()
+    
+                # Forward pass through the model using our activations
+                # This is a simplified implementation; in practice, you would need to
+                # modify the model's forward pass to accept custom activations
+                outputs = self._forward_with_activations(model, target_ids[:, :-1])
+                logits = outputs.logits
+    
+                # Calculate loss (cross-entropy between logits and target tokens)
+                loss = nn.CrossEntropyLoss()(
+                    logits.view(-1, logits.size(-1)), target_ids[:, 1:].view(-1)
+                )
+    
+                # Backward pass
+                loss.backward()
+                optimizer.step()
+    
+                # Print progress
+                if verbose and (step == 0 or (step + 1) % 10 == 0 or step == num_steps - 1):
+                    print(f"Step {step + 1}/{num_steps}, Loss: {loss.item():.4f}")
+    
+            return self
+    
+        def _forward_with_activations(
+            self, model: nn.Module, input_ids: torch.Tensor
+        ) -> torch.Tensor:
+            """
+            Run a forward pass through the model using our custom activations.
+    
+            This is a placeholder implementation that would need to be adapted
+            based on the specific model architecture being used.
+    
+            Args:
+                model: The model to use
+                input_ids: Input token IDs
+    
+            Returns:
+                The model's output
+            """
+            # This is a simplified implementation
+            # In practice, you would need to modify the model's forward pass
+            # to inject your custom activations at the appropriate layers
+            
+            # Create attention mask
+            attention_mask = torch.ones_like(input_ids)
+            
+            # Run the model with custom hooks to inject our activations
+            hooks = []
+            
+            def inject_activations(module, input, output):
+                # Replace the output with our custom activations
+                # This is a simplified example; actual implementation would depend on model architecture
+                layer_idx = len(hooks) - 1
+                if layer_idx < len(self.activations):
+                    # Only modify layers for which we have custom activations
+                    batch_size = input[0].shape[0]
+                    seq_len = input[0].shape[1]
+                    
+                    # Ensure our activations match the expected shape
+                    if seq_len <= self.activations[layer_idx].shape[0]:
+                        # Use our activations for the available sequence length
+                        custom_output = self.activations[layer_idx][:seq_len].unsqueeze(0).expand(batch_size, -1, -1)
+                        return custom_output
+                
+                # For other layers or if shapes don't match, return original output
+                return output
+            
+            # Register hooks for each transformer layer
+            for name, module in model.named_modules():
+                if "layer" in name and isinstance(module, nn.Module):
+                    hook = module.register_forward_hook(inject_activations)
+                    hooks.append(hook)
+            
+            # Forward pass
+            outputs = model(input_ids=input_ids, attention_mask=attention_mask)
+            
+            # Remove hooks
+            for hook in hooks:
+                hook.remove()
+            
+            return outputs
+
+
+
     def save(self, path: str):
         """
         Save the optimized activations to a file.
