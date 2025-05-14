@@ -43,9 +43,13 @@ def main():
         # )
         # For demo purposes, we'll create a small random instance
         print("Creating a small random instance for demonstration purposes...")
-        activations = OptimizablePromptActivations(hidden_size=128, num_layers=4, num_tokens=20, device=device)
+        activations = OptimizablePromptActivations(
+            hidden_size=128, num_layers=4, num_tokens=20, device=device
+        )
 
-        print(f"Successfully created activations with shape: {activations.activations[0].shape}")
+        print(
+            f"Successfully created activations with shape: {activations.activations[0].shape}"
+        )
 
         # Save the activations to a file
         save_path = "demo_activations.pt"
@@ -69,8 +73,12 @@ def main():
         # Modify the original
         with torch.no_grad():
             activations.activations[0][0, 0] = 999.0
-        print(f"Original activation[0][0, 0]: {activations.activations[0][0, 0].item()}")
-        print(f"Cloned activation[0][0, 0]: {cloned_activations.activations[0][0, 0].item()}")
+        print(
+            f"Original activation[0][0, 0]: {activations.activations[0][0, 0].item()}"
+        )
+        print(
+            f"Cloned activation[0][0, 0]: {cloned_activations.activations[0][0, 0].item()}"
+        )
 
         # Demonstrate optimization of activations
         print("\n6. Demonstrating optimization of activations")
@@ -89,8 +97,12 @@ def main():
             #     device=device
             # )
 
-            print("Note: Optimization requires a real model. This is a simulated demonstration.")
-            print("In a real scenario, the optimization would modify the activations to")
+            print(
+                "Note: Optimization requires a real model. This is a simulated demonstration."
+            )
+            print(
+                "In a real scenario, the optimization would modify the activations to"
+            )
             print("increase the likelihood of generating the target text.")
 
             # Simulate optimization by making small random changes
@@ -99,13 +111,20 @@ def main():
             with torch.no_grad():
                 for i in range(len(optimized_activations.activations)):
                     # Add small random noise to simulate optimization
-                    noise = torch.randn_like(optimized_activations.activations[i]) * 0.01
+                    noise = (
+                        torch.randn_like(optimized_activations.activations[i]) * 0.01
+                    )
                     optimized_activations.activations[i] += noise
 
             # Compare original and "optimized" activations
             print("\nComparing original vs 'optimized' activations:")
             for i in range(len(cloned_activations.activations)):
-                diff = torch.mean(torch.abs(optimized_activations.activations[i] - cloned_activations.activations[i]))
+                diff = torch.mean(
+                    torch.abs(
+                        optimized_activations.activations[i]
+                        - cloned_activations.activations[i]
+                    )
+                )
                 print(f"Layer {i} mean absolute difference: {diff.item():.6f}")
 
             # Save the optimized activations
@@ -116,7 +135,9 @@ def main():
 
         except NotImplementedError as e:
             print(f"Optimization functionality is not fully implemented: {e}")
-            print("This is expected in the demo as it requires model-specific adaptations.")
+            print(
+                "This is expected in the demo as it requires model-specific adaptations."
+            )
 
         # Clean up
         if os.path.exists(save_path):
@@ -142,10 +163,6 @@ Next steps:
 3. Implement the to_text method to convert optimized activations back to text
 """
     )
-
-
-if __name__ == "__main__":
-    main()
 
 
 if __name__ == "__main__":
