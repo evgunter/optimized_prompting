@@ -8,23 +8,33 @@ optimizable prompt activations from the optimized_prompting library.
 
 import argparse
 import os
+import sys
 
 import torch
 from optimized_prompting import OptimizablePromptActivations
+
+
+class ModelLoadingError(Exception):
+    """Exception raised when there is an error loading a model."""
+
+    pass
 
 
 def main():
     """Run a demonstration of OptimizablePromptActivations."""
     # Parse command line arguments
     parser = argparse.ArgumentParser(description="Demonstrate OptimizablePromptActivations")
-    parser.add_argument(
-        "--use-real-model", action="store_true", help="Use the real Llama v3 model instead of a dummy model"
-    )
+    parser.add_argument("--use-real-model", action="store_true", help="Use a real model instead of a dummy model")
     parser.add_argument(
         "--model-name",
         type=str,
         default="meta-llama/Llama-3-8B",
         help="Model name to use when --use-real-model is specified",
+    )
+    parser.add_argument(
+        "--use-public-model",
+        action="store_true",
+        help="Use a publicly available model (no login required)",
     )
     args = parser.parse_args()
 
@@ -50,37 +60,47 @@ def main():
 
         if args.use_real_model:
             try:
-                print(f"Using real model: {args.model_name}")
+                # If user requested a public model, override the default
+                if args.use_public_model:
+                    model_name = "facebook/opt-125m"  # Small public model that doesn't require login
+                    print(f"Using publicly available model: {model_name}")
+                else:
+                    model_name = args.model_name
+                    print(f"Using specified model: {model_name}")
+
                 # Import required libraries for using the real model
                 try:
                     from transformers import AutoModelForCausalLM
                     from transformers import AutoTokenizer
                 except ImportError:
-                    print("Error: transformers library is required to use the real model.")
-                    print("Please install it with: pip install transformers")
-                    return
+                    raise ModelLoadingError(
+                        "Error: transformers library is required to use the real model.\n"
+                        "Please install it with: pip install transformers"
+                    )
 
                 # Check if the model is available
                 print("Loading model and tokenizer...")
                 try:
                     # Create activations from the real model
                     activations = OptimizablePromptActivations.from_text(
-                        text=prompt_text, model_name=args.model_name, device=device
+                        text=prompt_text, model_name=model_name, device=device
                     )
                     print(f"Successfully created activations with shape: {activations.activations[0].shape}")
                 except Exception as e:
-                    print(f"Error loading the real model: {e}")
-                    print("Falling back to dummy model...")
-                    # Fall back to dummy model
-                    activations = OptimizablePromptActivations(
-                        hidden_size=128, num_layers=4, num_tokens=20, device=device
-                    )
-                    print(f"Created dummy activations with shape: {activations.activations[0].shape}")
+                    error_msg = f"Error loading the model: {e}\n\n"
+                    error_msg += "Possible solutions:\n"
+                    error_msg += "1. If using a gated model like Llama-3:\n"
+                    error_msg += "   - Make sure you've accepted the model license on Hugging Face\n"
+                    error_msg += "   - Set up your Hugging Face token with: huggingface-cli login\n"
+                    error_msg += "   - Or set the HF_TOKEN environment variable\n"
+                    error_msg += "2. Try using a publicly available model with: --use-public-model\n"
+                    error_msg += "3. Check your internet connection"
+                    raise ModelLoadingError(error_msg)
             except Exception as e:
-                print(f"Error using real model: {e}")
-                print("Falling back to dummy model...")
-                activations = OptimizablePromptActivations(hidden_size=128, num_layers=4, num_tokens=20, device=device)
-                print(f"Created dummy activations with shape: {activations.activations[0].shape}")
+                if not isinstance(e, ModelLoadingError):
+                    raise ModelLoadingError(f"Error using real model: {e}")
+                else:
+                    raise
         else:
             # Use dummy model for demonstration purposes
             print("Creating a small random instance for demonstration purposes...")
@@ -165,6 +185,9 @@ def main():
 
     except NotImplementedError as e:
         print(f"Some functionality is not yet implemented: {e}")
+    except ModelLoadingError as e:
+        print(str(e))
+        return 1
     except Exception as e:
         print(f"An error occurred: {e}")
     print("\nDemo completed!")
@@ -180,4 +203,4 @@ Next steps:
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main() or 0)
