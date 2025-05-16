@@ -25,6 +25,7 @@ def main():
     # Parse command line arguments
     parser = argparse.ArgumentParser(description="Demonstrate OptimizablePromptActivations")
     parser.add_argument("--use-real-model", action="store_true", help="Use a real model instead of a dummy model")
+    parser.add_argument("--use-dummy", action="store_true", help="Use a dummy model for demonstration purposes")
     parser.add_argument(
         "--model-name",
         type=str,
@@ -60,6 +61,11 @@ def main():
         help="Print detailed progress during optimization",
     )
     args = parser.parse_args()
+
+    # Check for conflicting arguments
+    if args.use_real_model and args.use_dummy:
+        print("Error: Cannot specify both --use-real-model and --use-dummy")
+        return 1
 
     print("Demonstration of OptimizablePromptActivations")
     print("-" * 50)
@@ -132,7 +138,7 @@ def main():
                     raise ModelLoadingError(f"Error using real model: {e}")
                 else:
                     raise
-        else:
+        elif args.use_dummy:
             # Use dummy model for demonstration purposes
             print("Creating a small random instance for demonstration purposes...")
             activations = OptimizablePromptActivations(hidden_size=128, num_layers=4, num_tokens=20, device=device)
@@ -151,6 +157,12 @@ def main():
                 print("Warning: transformers library not available. Using simulated optimization only.")
                 model = None
                 tokenizer = None
+        else:
+            # Neither --use-real-model nor --use-dummy was specified
+            print("Error: You must specify either --use-real-model or --use-dummy")
+            print("Use --use-real-model to use an actual language model")
+            print("Use --use-dummy to use a dummy model for demonstration purposes")
+            return 1
 
         # Save the activations to a file
         save_path = "demo_activations.pt"
@@ -319,8 +331,8 @@ def main():
                         # Add small random noise to simulate optimization
                         noise = torch.randn_like(optimized_activations.activations[i]) * 0.01
                         optimized_activations.activations[i] += noise
-        else:
-            print("\nNo real model available. Simulating optimization...")
+        elif args.use_dummy:
+            print("\nUsing dummy model. Simulating optimization...")
             print("In a real scenario, the optimization would modify the activations to")
             print("increase the likelihood of generating the target text.")
 
@@ -374,6 +386,10 @@ Next steps:
 3. Experiment with different target texts and optimization parameters
 """
     )
+
+
+if __name__ == "__main__":
+    sys.exit(main() or 0)
 
 
 if __name__ == "__main__":
