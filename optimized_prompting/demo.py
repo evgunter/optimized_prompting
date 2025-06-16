@@ -23,23 +23,13 @@ class ModelLoadingError(Exception):
 def main():
     """Run a demonstration of OptimizablePromptActivations."""
     # Parse command line arguments
-    parser = argparse.ArgumentParser(
-        description="Demonstrate OptimizablePromptActivations"
-    )
-    parser.add_argument(
-        "--use-real-model",
-        action="store_true",
-        help="Use a real model instead of a dummy model",
-    )
-    parser.add_argument(
-        "--use-dummy",
-        action="store_true",
-        help="Use a dummy model for demonstration purposes",
-    )
+    parser = argparse.ArgumentParser(description="Demonstrate OptimizablePromptActivations")
+    parser.add_argument("--use-real-model", action="store_true", help="Use a real model instead of a dummy model")
+    parser.add_argument("--use-dummy", action="store_true", help="Use a dummy model for demonstration purposes")
     parser.add_argument(
         "--model-name",
         type=str,
-        default="meta-llama/Llama-3.2-1B",
+        default="meta-llama/Llama-3-8B",
         help="Model name to use when --use-real-model is specified",
     )
     parser.add_argument(
@@ -108,14 +98,8 @@ def main():
                     print(f"Using specified model: {model_name}")
 
                 # Import required libraries for using the real model
-                try:
-                    from transformers import AutoModelForCausalLM
-                    from transformers import AutoTokenizer
-                except ImportError:
-                    raise ModelLoadingError(
-                        "Error: transformers library is required to use the real model.\n"
-                        "Please install it with: pip install transformers"
-                    )
+                from transformers import AutoModelForCausalLM
+                from transformers import AutoTokenizer
 
                 # Check if the model is available
                 print("Loading model and tokenizer...")
@@ -124,11 +108,7 @@ def main():
                     tokenizer = AutoTokenizer.from_pretrained(model_name)
                     model = AutoModelForCausalLM.from_pretrained(
                         model_name,
-                        torch_dtype=(
-                            torch.float16
-                            if torch.cuda.is_available()
-                            else torch.float32
-                        ),
+                        torch_dtype=torch.float16 if torch.cuda.is_available() else torch.float32,
                         device_map=device,
                     )
 
@@ -136,9 +116,7 @@ def main():
                     activations = OptimizablePromptActivations.from_text(
                         text=prompt_text, model_name=model_name, device=device
                     )
-                    print(
-                        f"Successfully created activations with shape: {activations.activations[0].shape}"
-                    )
+                    print(f"Successfully created activations with shape: {activations.activations[0].shape}")
                 except Exception as e:
                     error_msg = f"Error loading the model: {e}\n\n"
                     error_msg += "Possible solutions:\n"
@@ -157,30 +135,17 @@ def main():
         elif args.use_dummy:
             # Use dummy model for demonstration purposes
             print("Creating a small random instance for demonstration purposes...")
-            activations = OptimizablePromptActivations(
-                hidden_size=128, num_layers=4, num_tokens=20, device=device
-            )
-            print(
-                f"Successfully created dummy activations with shape: {activations.activations[0].shape}"
-            )
+            activations = OptimizablePromptActivations(hidden_size=128, num_layers=4, num_tokens=20, device=device)
+            print(f"Successfully created dummy activations with shape: {activations.activations[0].shape}")
 
             # For dummy model, we need to create dummy model and tokenizer objects
-            try:
-                from transformers import AutoModelForCausalLM
-                from transformers import AutoTokenizer
+            from transformers import AutoModelForCausalLM
+            from transformers import AutoTokenizer
 
-                model_name = "facebook/opt-125m"  # Use a small model as reference
-                print(f"Loading dummy model and tokenizer based on {model_name}...")
-                tokenizer = AutoTokenizer.from_pretrained(model_name)
-                model = AutoModelForCausalLM.from_pretrained(
-                    model_name, device_map=device
-                )
-            except ImportError:
-                print(
-                    "Warning: transformers library not available. Using simulated optimization only."
-                )
-                model = None
-                tokenizer = None
+            model_name = "facebook/opt-125m"  # Use a small model as reference
+            print(f"Loading dummy model and tokenizer based on {model_name}...")
+            tokenizer = AutoTokenizer.from_pretrained(model_name)
+            model = AutoModelForCausalLM.from_pretrained(model_name, device_map=device)
         else:
             # Neither --use-real-model nor --use-dummy was specified
             print("Error: You must specify either --use-real-model or --use-dummy")
@@ -210,12 +175,8 @@ def main():
         # Modify the original
         with torch.no_grad():
             activations.activations[0][0, 0] = 999.0
-        print(
-            f"Original activation[0][0, 0]: {activations.activations[0][0, 0].item()}"
-        )
-        print(
-            f"Cloned activation[0][0, 0]: {cloned_activations.activations[0][0, 0].item()}"
-        )
+        print(f"Original activation[0][0, 0]: {activations.activations[0][0, 0].item()}")
+        print(f"Cloned activation[0][0, 0]: {cloned_activations.activations[0][0, 0].item()}")
 
         # Demonstrate optimization of activations
         print("\n6. Demonstrating optimization of activations")
@@ -228,15 +189,11 @@ def main():
         optimized_activations = cloned_activations.clone()
 
         if args.use_real_model and model is not None and tokenizer is not None:
-            print(
-                "\nPerforming actual optimization to maximize the probability of generating the target text..."
-            )
+            print("\nPerforming actual optimization to maximize the probability of generating the target text...")
 
             try:
                 # Tokenize the target text
-                target_tokens = tokenizer(
-                    target_text, return_tensors="pt"
-                ).input_ids.to(device)
+                target_tokens = tokenizer(target_text, return_tensors="pt").input_ids.to(device)
 
                 # Define a function to evaluate the model and compute loss
                 def compute_loss(model_outputs, target_ids):
@@ -248,16 +205,11 @@ def main():
                     shift_logits = logits[..., :-1, :].contiguous()
                     shift_labels = target_ids[..., 1:].contiguous()
                     # Compute the loss
-                    loss = loss_fct(
-                        shift_logits.view(-1, shift_logits.size(-1)),
-                        shift_labels.view(-1),
-                    )
+                    loss = loss_fct(shift_logits.view(-1, shift_logits.size(-1)), shift_labels.view(-1))
                     return loss
 
                 # Optimization loop
-                optimizer = torch.optim.Adam(
-                    optimized_activations.parameters(), lr=args.learning_rate
-                )
+                optimizer = torch.optim.Adam(optimized_activations.parameters(), lr=args.learning_rate)
 
                 # Track losses for reporting
                 losses = []
@@ -268,37 +220,11 @@ def main():
                     # Forward pass using our custom activations
                     try:
                         # Use the forward method if implemented
-                        outputs = optimized_activations.forward(
-                            model, target_tokens[:, :-1]
-                        )
+                        outputs = optimized_activations.forward(model, target_tokens[:, :-1])
                         loss = compute_loss(outputs, target_tokens)
                     except NotImplementedError:
-                        # Fall back to a simpler approach if forward is not implemented
-                        print(
-                            "Forward method not implemented. Using a simplified approach..."
-                        )
-
-                        # This is a simplified approach that may not work as well
-                        # In a real implementation, we would need to modify the model's forward pass
-                        # to use our custom activations
-
-                        # For demonstration purposes, we'll just add some noise to the activations
-                        # and pretend we're optimizing
-                        with torch.no_grad():
-                            noise_scale = max(0.1 * (1.0 - step / args.num_steps), 0.01)
-                            for i in range(len(optimized_activations.activations)):
-                                noise = (
-                                    torch.randn_like(
-                                        optimized_activations.activations[i]
-                                    )
-                                    * noise_scale
-                                )
-                                optimized_activations.activations[i] += noise
-
-                        # Simulate a decreasing loss
-                        loss = torch.tensor(
-                            1.0 - 0.8 * (step / args.num_steps), device=device
-                        )
+                        # Re-raise the NotImplementedError instead of falling back to simulation
+                        raise
 
                     # Backward pass and optimization step
                     loss.backward()
@@ -307,15 +233,8 @@ def main():
                     losses.append(loss.item())
 
                     # Print progress
-                    if (
-                        args.verbose
-                        or step == 0
-                        or step == args.num_steps - 1
-                        or (step + 1) % 10 == 0
-                    ):
-                        print(
-                            f"Step {step + 1}/{args.num_steps}, Loss: {loss.item():.4f}"
-                        )
+                    if args.verbose or step == 0 or step == args.num_steps - 1 or (step + 1) % 10 == 0:
+                        print(f"Step {step + 1}/{args.num_steps}, Loss: {loss.item():.4f}")
 
                 # Plot the loss curve if matplotlib is available
                 try:
@@ -331,9 +250,7 @@ def main():
                     plt.savefig(loss_plot_path)
                     print(f"\nLoss curve saved to {loss_plot_path}")
                 except ImportError:
-                    print(
-                        "\nMatplotlib not available. Skipping loss curve visualization."
-                    )
+                    print("\nMatplotlib not available. Skipping loss curve visualization.")
 
                 # Try to generate text using the optimized activations
                 print("\nGenerating text with optimized activations...")
@@ -341,8 +258,7 @@ def main():
                     # Use the optimized activations to generate text
                     # This is a simplified approach and may not work perfectly
                     input_ids = tokenizer(
-                        "What is a famous landmark in San Francisco?",
-                        return_tensors="pt",
+                        "What is a famous landmark in San Francisco?", return_tensors="pt"
                     ).input_ids.to(device)
 
                     # Try to use the forward method with the optimized activations
@@ -356,61 +272,31 @@ def main():
                             temperature=0.7,
                         )
                     except (NotImplementedError, AttributeError):
-                        # Fall back to normal generation
-                        print(
-                            "Forward method not fully implemented. Using standard generation..."
-                        )
-                        generated_ids = model.generate(
-                            input_ids,
-                            max_length=50,
-                            do_sample=True,
-                            top_p=0.9,
-                            temperature=0.7,
-                        )
+                        # Re-raise the exception instead of falling back
+                        raise
 
-                    generated_text = tokenizer.decode(
-                        generated_ids[0], skip_special_tokens=True
-                    )
+                    generated_text = tokenizer.decode(generated_ids[0], skip_special_tokens=True)
                     print(f"\nGenerated text: {generated_text}")
 
                     # Check if the target text appears in the generated text
                     if target_text.lower() in generated_text.lower():
-                        print(
-                            f"\nSuccess! The target text '{target_text}' appears in the generated output."
-                        )
+                        print(f"\nSuccess! The target text '{target_text}' appears in the generated output.")
                     else:
-                        print(
-                            f"\nThe target text '{target_text}' does not appear in the generated output."
-                        )
+                        print(f"\nThe target text '{target_text}' does not appear in the generated output.")
                         print(
                             "This is expected as the optimization process is complex and may require more steps or tuning."
                         )
 
                 except Exception as e:
-                    print(f"Error during text generation: {e}")
-                    print(
-                        "This is expected as the forward method may not be fully implemented."
-                    )
+                    # Re-raise the exception instead of suppressing it
+                    raise
 
             except Exception as e:
-                print(f"Error during optimization: {e}")
-                print("Falling back to simulated optimization...")
-
-                # Simulate optimization by making small random changes
-                print("\nSimulating optimization by making small random changes...")
-                with torch.no_grad():
-                    for i in range(len(optimized_activations.activations)):
-                        # Add small random noise to simulate optimization
-                        noise = (
-                            torch.randn_like(optimized_activations.activations[i])
-                            * 0.01
-                        )
-                        optimized_activations.activations[i] += noise
+                # Re-raise the exception instead of falling back to simulated optimization
+                raise
         elif args.use_dummy:
             print("\nUsing dummy model. Simulating optimization...")
-            print(
-                "In a real scenario, the optimization would modify the activations to"
-            )
+            print("In a real scenario, the optimization would modify the activations to")
             print("increase the likelihood of generating the target text.")
 
             # Simulate optimization by making small random changes
@@ -418,20 +304,13 @@ def main():
             with torch.no_grad():
                 for i in range(len(optimized_activations.activations)):
                     # Add small random noise to simulate optimization
-                    noise = (
-                        torch.randn_like(optimized_activations.activations[i]) * 0.01
-                    )
+                    noise = torch.randn_like(optimized_activations.activations[i]) * 0.01
                     optimized_activations.activations[i] += noise
 
         # Compare original and "optimized" activations
         print("\nComparing original vs 'optimized' activations:")
         for i in range(len(cloned_activations.activations)):
-            diff = torch.mean(
-                torch.abs(
-                    optimized_activations.activations[i]
-                    - cloned_activations.activations[i]
-                )
-            )
+            diff = torch.mean(torch.abs(optimized_activations.activations[i] - cloned_activations.activations[i]))
             print(f"Layer {i} mean absolute difference: {diff.item():.6f}")
 
         # Save the optimized activations
@@ -470,14 +349,6 @@ Next steps:
 3. Experiment with different target texts and optimization parameters
 """
     )
-
-
-if __name__ == "__main__":
-    sys.exit(main() or 0)
-
-
-if __name__ == "__main__":
-    sys.exit(main() or 0)
 
 
 if __name__ == "__main__":
