@@ -223,7 +223,20 @@ class OptimizablePromptActivations(nn.Module):
             return hook_fn
         
         # Register hooks on all transformer layers
-        for i, layer in enumerate(model.model.layers):
+        # Handle different model architectures
+        if hasattr(model, 'model') and hasattr(model.model, 'layers'):
+            # Llama-style models
+            layers = model.model.layers
+        elif hasattr(model, 'model') and hasattr(model.model, 'decoder') and hasattr(model.model.decoder, 'layers'):
+            # OPT-style models
+            layers = model.model.decoder.layers
+        elif hasattr(model, 'transformer') and hasattr(model.transformer, 'h'):
+            # GPT2-style models
+            layers = model.transformer.h
+        else:
+            raise ValueError(f"Unsupported model architecture: {type(model).__name__}")
+        
+        for i, layer in enumerate(layers):
             hook = layer.register_forward_hook(create_hook(i))
             hooks.append(hook)
         
