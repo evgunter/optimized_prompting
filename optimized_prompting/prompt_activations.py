@@ -165,12 +165,105 @@ class OptimizablePromptActivations(nn.Module):
         Returns:
             The model's output logits
         """
-        # This is a placeholder implementation
-        # In a real implementation, we would need to modify the model's forward pass
-        # to accept our custom activations
-        raise NotImplementedError(
-            "This method needs to be implemented based on the specific model architecture"
-        )
+        # For Llama models, we need to inject our activations into the transformer layers
+        # We'll use hooks to replace the hidden states at each layer
+        
+        hooks = []
+        self._layer_counter = 0
+        
+        def create_hook(layer_idx):
+            def hook_fn(module, input, output):
+                # For Llama models, the output is a tuple (hidden_states, ...)
+                if isinstance(output, tuple):
+                    hidden_states = output[0]
+                else:
+                    hidden_states = output
+                
+                # Get batch size and sequence length from the current hidden states
+                batch_size = hidden_states.shape[0]
+                device = hidden_states.device
+                
+                # Prepare our custom activations
+                if layer_idx < len(self.activations):
+                    custom_activations = self.activations[layer_idx].to(device)
+                    
+                    # Handle the case where input_ids are provided (continuation)
+                    if input_ids is not None and input_ids.shape[1] > 0:
+                        # We're continuing from our prompt activations
+                        prompt_len = self.num_tokens
+                        total_len = prompt_len + input_ids.shape[1]
+                        
+                        # Create a tensor to hold both prompt and continuation
+                        combined_hidden = torch.zeros(
+                            batch_size, total_len, self.hidden_size,
+                            device=device, dtype=hidden_states.dtype
+                        )
+                        
+                        # Fill in our optimized prompt activations
+                        combined_hidden[:, :prompt_len] = custom_activations.unsqueeze(0).expand(batch_size, -1, -1)
+                        
+                        # Fill in the continuation part from the model's output
+                        if hidden_states.shape[1] > prompt_len:
+                            combined_hidden[:, prompt_len:] = hidden_states[:, prompt_len:]
+                        
+                        new_hidden_states = combined_hidden[:, :hidden_states.shape[1]]
+                    else:
+                        # We're only using our prompt activations
+                        seq_len = min(hidden_states.shape[1], self.num_tokens)
+                        new_hidden_states = custom_activations[:seq_len].unsqueeze(0).expand(batch_size, -1, -1)
+                    
+                    # Preserve the output format
+                    if isinstance(output, tuple):
+                        return (new_hidden_states,) + output[1:]
+                    else:
+                        return new_hidden_states
+                
+                return output
+            
+            return hook_fn
+        
+        # Register hooks on all transformer layers
+        for i, layer in enumerate(model.model.layers):
+            hook = layer.register_forward_hook(create_hook(i))
+            hooks.append(hook)
+        
+        try:
+            # Prepare inputs
+            if input_ids is not None:
+                # If we have additional input_ids, we need to create dummy prompt tokens
+                prompt_ids = torch.zeros(
+                    input_ids.shape[0], self.num_tokens, 
+                    dtype=input_ids.dtype, device=input_ids.device
+                )
+                full_input_ids = torch.cat([prompt_ids, input_ids], dim=1)
+                
+                if attention_mask is not None:
+                    prompt_mask = torch.ones_like(prompt_ids)
+                    full_attention_mask = torch.cat([prompt_mask, attention_mask], dim=1)
+                else:
+                    full_attention_mask = torch.ones_like(full_input_ids)
+            else:
+                # Just use dummy tokens for the prompt
+                full_input_ids = torch.zeros(
+                    1, self.num_tokens,
+                    dtype=torch.long, device=self.device
+                )
+                full_attention_mask = torch.ones_like(full_input_ids)
+            
+            # Run the model
+            outputs = model(
+                input_ids=full_input_ids,
+                attention_mask=full_attention_mask,
+                output_hidden_states=True,
+                use_cache=False  # Disable KV cache for simplicity
+            )
+            
+            return outputs
+            
+        finally:
+            # Always remove hooks
+            for hook in hooks:
+                hook.remove()
 
     def clone(self) -> "OptimizablePromptActivations":
         """Create a deep copy of this OptimizablePromptActivations object."""
@@ -291,8 +384,7 @@ class OptimizablePromptActivations(nn.Module):
         """
         Run a forward pass through the model using our custom activations.
 
-        This is a placeholder implementation that would need to be adapted
-        based on the specific model architecture being used.
+        This is a wrapper around the forward method for backward compatibility.
 
         Args:
             model: The model to use
@@ -301,52 +393,8 @@ class OptimizablePromptActivations(nn.Module):
         Returns:
             The model's output
         """
-        # This is a simplified implementation
-        # In practice, you would need to modify the model's forward pass
-        # to inject your custom activations at the appropriate layers
-
-        # Create attention mask
-        attention_mask = torch.ones_like(input_ids)
-
-        # Run the model with custom hooks to inject our activations
-        hooks = []
-
-        def inject_activations(module, input, output):
-            # Replace the output with our custom activations
-            # This is a simplified example; actual implementation would depend on model architecture
-            layer_idx = len(hooks) - 1
-            if layer_idx < len(self.activations):
-                # Only modify layers for which we have custom activations
-                batch_size = input[0].shape[0]
-                seq_len = input[0].shape[1]
-
-                # Ensure our activations match the expected shape
-                if seq_len <= self.activations[layer_idx].shape[0]:
-                    # Use our activations for the available sequence length
-                    custom_output = (
-                        self.activations[layer_idx][:seq_len]
-                        .unsqueeze(0)
-                        .expand(batch_size, -1, -1)
-                    )
-                    return custom_output
-
-            # For other layers or if shapes don't match, return original output
-            return output
-
-        # Register hooks for each transformer layer
-        for name, module in model.named_modules():
-            if "layer" in name and isinstance(module, nn.Module):
-                hook = module.register_forward_hook(inject_activations)
-                hooks.append(hook)
-
-        # Forward pass
-        outputs = model(input_ids=input_ids, attention_mask=attention_mask)
-
-        # Remove hooks
-        for hook in hooks:
-            hook.remove()
-
-        return outputs
+        # Simply delegate to the forward method
+        return self.forward(model, input_ids=input_ids)
 
     def save(self, path: str):
         """
