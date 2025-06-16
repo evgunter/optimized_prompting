@@ -78,7 +78,7 @@ class OptimizablePromptActivations(nn.Module):
     def from_text(
         cls,
         text: str,
-        model_name: str = "meta-llama/Llama-3-8B",
+        model_name: str = "meta-llama/Llama-3.2-1B",
         device: Optional[torch.device] = None,
         dtype: torch.dtype = torch.float32,
         use_cache: bool = True,
@@ -88,7 +88,7 @@ class OptimizablePromptActivations(nn.Module):
 
         Args:
             text: The text prompt to use
-            model_name: The name of the model to use (default: Llama-3-8B)
+            model_name: The name of the model to use (default: Llama-3.2-1B)
             device: The device to use for computation
             dtype: The data type to use for the activations
             use_cache: Whether to use the KV cache when running the model
@@ -191,7 +191,7 @@ class OptimizablePromptActivations(nn.Module):
 
     def to_text(
         self,
-        model_name: str = "meta-llama/Llama-3-8B",
+        model_name: str = "meta-llama/Llama-3.2-1B",
         device: Optional[torch.device] = None,
         optimization_steps: int = 100,
         learning_rate: float = 0.01,
