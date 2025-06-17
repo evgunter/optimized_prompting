@@ -172,7 +172,7 @@ def main():
 
     # Ensure the cache directory exists
     os.makedirs(CACHE_DIR, exist_ok=True)
-    
+
     # Save the activations to a file
     save_path = os.path.join(CACHE_DIR, "demo_activations.pt")
     print(f"\n2. Saving activations to {save_path}")
@@ -180,28 +180,18 @@ def main():
     print("Activations saved successfully")
 
     # Load the activations from the file
-    print(f"\n3. Loading activations from {save_path}")
+    print(f"\nLoading activations from {save_path}")
     loaded_activations = OptimizablePromptActivations.load(save_path, device=device)
     print("Activations loaded successfully")
     print(f"Loaded activations shape: {loaded_activations.activations[0].shape}")
 
     # Create a clone of the activations
-    print("\n4. Creating a clone of the activations")
+    print("\nCreating a clone of the activations")
     cloned_activations = activations.clone()
     print(f"Cloned activations shape: {cloned_activations.activations[0].shape}")
 
-    # Demonstrate that the clone is independent
-    print("\n5. Demonstrating independence of the clone")
-    # Modify the original
-    with torch.no_grad():
-        activations.activations[0][0, 0] = 999.0
-    print(f"Original activation[0][0, 0]: {activations.activations[0][0, 0].item()}")
-    print(
-        f"Cloned activation[0][0, 0]: {cloned_activations.activations[0][0, 0].item()}"
-    )
-
     # Demonstrate optimization of activations
-    print("\n6. Demonstrating optimization of activations")
+    print("\nDemonstrating optimization of activations")
 
     # Target text that we want the model to generate
     target_text = args.target_text
@@ -212,7 +202,7 @@ def main():
 
     if args.use_real_model and model is not None and tokenizer is not None:
         print(
-            "\nPerforming actual optimization to maximize the probability of generating the target text..."
+            "\nPerforming optimization to maximize the probability of generating the target text..."
         )
 
         # Tokenize the target text
@@ -231,7 +221,7 @@ def main():
 
             # Forward pass using our custom activations
             outputs = optimized_activations.forward(model, target_tokens[:, :-1])
-            loss = compute_loss(outputs, target_tokens, optimized_activations.num_tokens, tokenizer, device)
+            loss = compute_loss(outputs, target_tokens)
 
             # Backward pass and optimization step
             loss.backward()
@@ -307,14 +297,12 @@ def main():
         # Simulate optimization by making small random changes
         print("\nSimulating optimization by making small random changes...")
         with torch.no_grad():
-            for i in range(len(optimized_activations.activations)):
+            for optimized_activation in optimized_activations.activations:
                 # Add small random noise to simulate optimization
-                noise = torch.randn_like(optimized_activations.activations[i]) * 0.01
-                optimized_activations.activations[i] += noise
+                noise = torch.randn_like(optimized_activation) * 0.01
+                optimized_activation += noise  # type: ignore
 
-    # Compare original and "optimized" activations
-    print("\nComparing original vs 'optimized' activations:")
-    for i in range(len(cloned_activations.activations)):
+    for i, _ in enumerate(cloned_activations.activations):
         diff = torch.mean(
             torch.abs(
                 optimized_activations.activations[i] - cloned_activations.activations[i]
@@ -322,9 +310,43 @@ def main():
         )
         print(f"Layer {i} mean absolute difference: {diff.item():.6f}")
 
+    # Demonstrate argmax decoding
+    print("\n7. Demonstrating argmax decoding from activations")
+
+    # Test argmax decoding on original activations
+    if args.use_real_model and model is not None:
+        print("\nDecoding original activations back to text using argmax...")
+        try:
+            original_decoded = activations.argmax_decode(
+                model_name=model_name, device=device
+            )
+            print(f"Original prompt was: {prompt_text.strip()}")
+            print(f"Argmax decoded text: {original_decoded}")
+
+            # Test with different temperatures
+            print("\nTesting different temperature values:")
+            for temp in [0.5, 1.0, 1.5]:
+                temp_decoded = activations.argmax_decode(
+                    model_name=model_name, device=device, temperature=temp
+                )
+                print(f"Temperature {temp}: {temp_decoded}")
+
+        except Exception as e:
+            print(f"Error during argmax decoding: {e}")
+            print(
+                "This might happen if the model architecture doesn't support the forward method properly."
+            )
+
+    elif args.use_dummy:
+        print(
+            "\nUsing dummy model - argmax decoding would work similarly with a real model"
+        )
+        print("The argmax decoder takes the most likely token at each position")
+        print("based on the logits computed from the stored activations.")
+
     # Save the optimized activations
     optimized_save_path = os.path.join(CACHE_DIR, "demo_optimized_activations.pt")
-    print(f"\nSaving optimized activations to {optimized_save_path}")
+    print(f"\n8. Saving optimized activations to {optimized_save_path}")
     optimized_activations.save(optimized_save_path)
     print("Optimized activations saved successfully")
 
@@ -342,9 +364,16 @@ def main():
     print("-" * 50)
     print(
         """
+Summary of implemented features:
+1. ✓ Create optimizable prompt activations from text
+2. ✓ Save and load activations to/from files  
+3. ✓ Clone activations for independent manipulation
+4. ✓ Optimize activations using gradient descent
+5. ✓ Argmax decoding from activations back to text
+
 Next steps:
-1. Implement the forward method in OptimizablePromptActivations for better optimization
-2. Implement the to_text method to convert optimized activations back to text
+1. Improve the argmax decoder with better handling of model architectures
+2. Implement more sophisticated decoding methods (beam search, nucleus sampling)
 3. Experiment with different target texts and optimization parameters
 """
     )

@@ -17,69 +17,69 @@ from transformers import AutoTokenizer
 def compute_loss(model_outputs, target_ids, prompt_length, tokenizer, device):
     """
     Compute the cross-entropy loss for the continuation tokens only.
-    
+
     The model output contains both prompt activations and continuation tokens.
     We only want to optimize based on how well the continuation matches our target.
-    
+
     Process:
     1. Extract continuation logits (skip prompt tokens)
     2. Pad shorter sequence to match longer one using appropriate tokens
     3. Compute cross-entropy loss on aligned sequences
-    
+
     Args:
         model_outputs: Model outputs containing logits for full sequence
         target_ids: Target token IDs to optimize towards
         prompt_length: Number of tokens in the prompt (to skip when computing loss)
         tokenizer: Tokenizer instance for accessing special tokens like EOS
         device: Device to place tensors on
-        
+
     Returns:
         Cross-entropy loss computed only on continuation tokens
     """
     logits = model_outputs.logits
     loss_fct = torch.nn.CrossEntropyLoss()
-    
+
     # Extract continuation logits (skip prompt tokens)
     # The logits sequence is: [prompt_tokens, continuation_tokens]
     # We only compute loss on the continuation part
     continuation_logits = logits[:, prompt_length:, :]
-    
+
     # Prepare target tokens (skip first token for next-token prediction)
     target_continuation = target_ids[:, 1:]
-    
+
     continuation_length = continuation_logits.shape[1]
     target_length = target_continuation.shape[1]
-    
+
     if continuation_length <= 0:
         # No continuation tokens to compute loss on
         return torch.tensor(0.0, device=device, requires_grad=True)
-    
+
     # Handle length mismatches with padding
     if continuation_length > target_length:
         # Continuation is longer than target - pad target with EOS tokens
         # This encourages the model to generate EOS when target sequence ends
         pad_length = continuation_length - target_length
         eos_padding = torch.full(
-            (target_continuation.shape[0], pad_length), 
-            tokenizer.eos_token_id, 
-            device=device, 
-            dtype=target_continuation.dtype
+            (target_continuation.shape[0], pad_length),
+            tokenizer.eos_token_id,
+            device=device,
+            dtype=target_continuation.dtype,
         )
         padded_target = torch.cat([target_continuation, eos_padding], dim=1)
         relevant_logits = continuation_logits
         relevant_targets = padded_target
-        
+
     elif target_length > continuation_length:
         # Target is longer than continuation - truncate target to match continuation
         # We can only compute loss on the tokens the model actually generated
         relevant_logits = continuation_logits
         relevant_targets = target_continuation[:, :continuation_length]
-        
+
     else:
         # Lengths match - use as-is
         relevant_logits = continuation_logits
         relevant_targets = target_continuation
-    
+
     # Compute cross-entropy loss
     loss = loss_fct(
         relevant_logits.contiguous().view(-1, relevant_logits.size(-1)),
@@ -222,29 +222,37 @@ class OptimizablePromptActivations(nn.Module):
     def _get_model_layers(self, model: nn.Module) -> list:
         """
         Get the transformer layers from a model, handling different architectures.
-        
+
         This method encapsulates model-specific logic for accessing layers.
-        
+
         Args:
             model: The transformer model
-            
+
         Returns:
             List of transformer layer modules
-            
+
         Raises:
             ValueError: If the model architecture is not supported
         """
         # Try different model architectures
-        if hasattr(model, 'model') and hasattr(model.model, 'layers'):
+        if hasattr(model, "model") and hasattr(model.model, "layers"):
             # Llama-style models (LlamaForCausalLM)
             return model.model.layers
-        elif hasattr(model, 'model') and hasattr(model.model, 'decoder') and hasattr(model.model.decoder, 'layers'):
+        elif (
+            hasattr(model, "model")
+            and hasattr(model.model, "decoder")
+            and hasattr(model.model.decoder, "layers")
+        ):
             # OPT-style models (OPTForCausalLM)
             return model.model.decoder.layers
-        elif hasattr(model, 'transformer') and hasattr(model.transformer, 'h'):
+        elif hasattr(model, "transformer") and hasattr(model.transformer, "h"):
             # GPT2-style models (GPT2LMHeadModel)
             return model.transformer.h
-        elif hasattr(model, 'bert') and hasattr(model.bert, 'encoder') and hasattr(model.bert.encoder, 'layer'):
+        elif (
+            hasattr(model, "bert")
+            and hasattr(model.bert, "encoder")
+            and hasattr(model.bert.encoder, "layer")
+        ):
             # BERT-style models (BertModel)
             return model.bert.encoder.layer
         else:
@@ -253,37 +261,40 @@ class OptimizablePromptActivations(nn.Module):
                 f"Expected one of: Llama, OPT, GPT2, or BERT style models."
             )
 
-    def _create_activation_hook(self, layer_idx: int, input_ids: Optional[torch.Tensor]):
+    def _create_activation_hook(
+        self, layer_idx: int, input_ids: Optional[torch.Tensor]
+    ):
         """
         Create a forward hook function for injecting activations at a specific layer.
-        
+
         This method encapsulates the hook logic that is common across model types.
-        
+
         Args:
             layer_idx: The index of the layer to hook
             input_ids: Optional input IDs for continuation
-            
+
         Returns:
             A hook function that can be registered on a model layer
         """
+
         def hook_fn(module, input, output):
             # Extract hidden states from output (handling tuple vs tensor)
             if isinstance(output, tuple):
                 hidden_states = output[0]
             else:
                 hidden_states = output
-            
+
             # Get dimensions
             batch_size = hidden_states.shape[0]
             device = hidden_states.device
-            
+
             # Only process if we have activations for this layer
             if layer_idx >= len(self.activations):
                 return output
-            
+
             # Get our custom activations for this layer
             custom_activations = self.activations[layer_idx].to(device)
-            
+
             # Compute the new hidden states
             if input_ids is not None and input_ids.shape[1] > 0:
                 # Continuation mode: combine prompt activations with model's continuation
@@ -293,51 +304,58 @@ class OptimizablePromptActivations(nn.Module):
             else:
                 # Prompt-only mode: just use our activations
                 seq_len = min(hidden_states.shape[1], self.num_tokens)
-                new_hidden_states = custom_activations[:seq_len].unsqueeze(0).expand(batch_size, -1, -1)
-            
+                new_hidden_states = (
+                    custom_activations[:seq_len].unsqueeze(0).expand(batch_size, -1, -1)
+                )
+
             # Preserve the output format (tuple vs tensor)
             if isinstance(output, tuple):
                 return (new_hidden_states,) + output[1:]
             else:
                 return new_hidden_states
-        
+
         return hook_fn
-    
+
     def _combine_prompt_and_continuation(
-        self, 
+        self,
         custom_activations: torch.Tensor,
         model_hidden_states: torch.Tensor,
         batch_size: int,
-        device: torch.device
+        device: torch.device,
     ) -> torch.Tensor:
         """
         Combine custom prompt activations with model-generated continuation activations.
-        
+
         Args:
             custom_activations: Our optimized prompt activations
             model_hidden_states: The model's computed hidden states
             batch_size: Batch size
             device: Device to create tensors on
-            
+
         Returns:
             Combined hidden states tensor
         """
         prompt_len = self.num_tokens
         total_len = model_hidden_states.shape[1]
-        
+
         # Create combined tensor
         combined_hidden = torch.zeros(
-            batch_size, total_len, self.hidden_size,
-            device=device, dtype=model_hidden_states.dtype
+            batch_size,
+            total_len,
+            self.hidden_size,
+            device=device,
+            dtype=model_hidden_states.dtype,
         )
-        
+
         # Fill in our prompt activations
-        combined_hidden[:, :prompt_len] = custom_activations.unsqueeze(0).expand(batch_size, -1, -1)
-        
+        combined_hidden[:, :prompt_len] = custom_activations.unsqueeze(0).expand(
+            batch_size, -1, -1
+        )
+
         # Fill in continuation from model if available
         if total_len > prompt_len:
             combined_hidden[:, prompt_len:] = model_hidden_states[:, prompt_len:]
-        
+
         return combined_hidden
 
     def forward(
@@ -362,58 +380,58 @@ class OptimizablePromptActivations(nn.Module):
         """
         # Get model layers (model-specific logic)
         layers = self._get_model_layers(model)
-        
+
         # Register hooks on each layer
         hooks = []
         for i, layer in enumerate(layers):
             hook_fn = self._create_activation_hook(i, input_ids)
             hook = layer.register_forward_hook(hook_fn)
             hooks.append(hook)
-        
+
         try:
             # Prepare input tensors
             full_input_ids, full_attention_mask = self._prepare_inputs(
                 input_ids, attention_mask
             )
-            
+
             # Run the model forward pass
             outputs = model(
                 input_ids=full_input_ids,
                 attention_mask=full_attention_mask,
                 output_hidden_states=True,
-                use_cache=False  # Disable KV cache for simplicity
+                use_cache=False,  # Disable KV cache for simplicity
             )
-            
+
             return outputs
-            
+
         finally:
             # Always clean up hooks
             for hook in hooks:
                 hook.remove()
-    
+
     def _prepare_inputs(
-        self,
-        input_ids: Optional[torch.Tensor],
-        attention_mask: Optional[torch.Tensor]
+        self, input_ids: Optional[torch.Tensor], attention_mask: Optional[torch.Tensor]
     ) -> Tuple[torch.Tensor, torch.Tensor]:
         """
         Prepare input tensors for the model forward pass.
-        
+
         Args:
             input_ids: Optional continuation input IDs
             attention_mask: Optional attention mask
-            
+
         Returns:
             Tuple of (full_input_ids, full_attention_mask)
         """
         if input_ids is not None:
             # Create dummy prompt tokens and concatenate with continuation
             prompt_ids = torch.zeros(
-                input_ids.shape[0], self.num_tokens,
-                dtype=input_ids.dtype, device=input_ids.device
+                input_ids.shape[0],
+                self.num_tokens,
+                dtype=input_ids.dtype,
+                device=input_ids.device,
             )
             full_input_ids = torch.cat([prompt_ids, input_ids], dim=1)
-            
+
             # Create attention mask
             if attention_mask is not None:
                 prompt_mask = torch.ones_like(prompt_ids)
@@ -423,11 +441,10 @@ class OptimizablePromptActivations(nn.Module):
         else:
             # Just dummy tokens for prompt-only mode
             full_input_ids = torch.zeros(
-                1, self.num_tokens,
-                dtype=torch.long, device=self.device
+                1, self.num_tokens, dtype=torch.long, device=self.device
             )
             full_attention_mask = torch.ones_like(full_input_ids)
-        
+
         return full_input_ids, full_attention_mask
 
     def clone(self) -> "OptimizablePromptActivations":
@@ -446,6 +463,60 @@ class OptimizablePromptActivations(nn.Module):
         )
 
         return new_obj
+
+    def argmax_decode(
+        self,
+        model_name: str = "meta-llama/Llama-3.2-1B",
+        device: Optional[torch.device] = None,
+        max_length: int = 50,
+        temperature: float = 1.0,
+    ) -> str:
+        """
+        Decode the activations back into text using argmax sampling.
+
+        This method uses a simple approach: it takes the argmax of the logits
+        at each position to generate the most likely token sequence from the
+        optimized activations.
+
+        Args:
+            model_name: The name of the model to use for decoding
+            device: The device to use for computation
+            max_length: Maximum length of the generated text
+            temperature: Temperature for softmax (1.0 = no temperature scaling)
+
+        Returns:
+            The decoded text string
+        """
+        if device is None:
+            device = self.device
+
+        # Load the model and tokenizer
+        tokenizer = AutoTokenizer.from_pretrained(model_name)
+        model = AutoModelForCausalLM.from_pretrained(
+            model_name, torch_dtype=self.dtype, device_map=device
+        )
+        model.eval()
+
+        # Get the logits from our activations
+        with torch.no_grad():
+            # Use the forward method to get model outputs
+            outputs = self.forward(model)
+            logits = outputs.logits
+
+            # Apply temperature scaling if specified
+            if temperature != 1.0:
+                logits = logits / temperature
+
+            # Take argmax to get the most likely tokens
+            predicted_token_ids = torch.argmax(logits, dim=-1)
+
+            # Extract only the prompt tokens (our activations correspond to these)
+            prompt_tokens = predicted_token_ids[0, : self.num_tokens]
+
+            # Decode the tokens back to text
+            decoded_text = tokenizer.decode(prompt_tokens, skip_special_tokens=True)
+
+        return decoded_text
 
     def to_text(
         self,
@@ -469,13 +540,12 @@ class OptimizablePromptActivations(nn.Module):
         Returns:
             A text prompt that approximates the optimized activations
         """
-        # This is a placeholder implementation
-        # In a real implementation, we would use techniques similar to those in
+        # TODO: use techniques like those in
         # "Universal and Transferable Adversarial Attacks on Aligned Language Models"
         # to find a text prompt that produces activations close to our optimized ones
-        raise NotImplementedError(
-            "Converting optimized activations back to text is not yet implemented"
-        )
+        #
+        # for now, use the argmax decoder as a baseline
+        return self.argmax_decode(model_name=model_name, device=device)
 
     def optimize(
         self,
