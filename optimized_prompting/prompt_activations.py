@@ -373,6 +373,60 @@ class OptimizablePromptActivations(nn.Module):
 
         return new_obj
 
+    def argmax_decode(
+        self,
+        model_name: str = "meta-llama/Llama-3.2-1B",
+        device: Optional[torch.device] = None,
+        max_length: int = 50,
+        temperature: float = 1.0,
+    ) -> str:
+        """
+        Decode the activations back into text using argmax sampling.
+
+        This method uses a simple approach: it takes the argmax of the logits
+        at each position to generate the most likely token sequence from the
+        optimized activations.
+
+        Args:
+            model_name: The name of the model to use for decoding
+            device: The device to use for computation
+            max_length: Maximum length of the generated text
+            temperature: Temperature for softmax (1.0 = no temperature scaling)
+
+        Returns:
+            The decoded text string
+        """
+        if device is None:
+            device = self.device
+
+        # Load the model and tokenizer
+        tokenizer = AutoTokenizer.from_pretrained(model_name)
+        model = AutoModelForCausalLM.from_pretrained(
+            model_name, torch_dtype=self.dtype, device_map=device
+        )
+        model.eval()
+
+        # Get the logits from our activations
+        with torch.no_grad():
+            # Use the forward method to get model outputs
+            outputs = self.forward(model)
+            logits = outputs.logits
+            
+            # Apply temperature scaling if specified
+            if temperature != 1.0:
+                logits = logits / temperature
+            
+            # Take argmax to get the most likely tokens
+            predicted_token_ids = torch.argmax(logits, dim=-1)
+            
+            # Extract only the prompt tokens (our activations correspond to these)
+            prompt_tokens = predicted_token_ids[0, :self.num_tokens]
+            
+            # Decode the tokens back to text
+            decoded_text = tokenizer.decode(prompt_tokens, skip_special_tokens=True)
+            
+        return decoded_text
+
     def to_text(
         self,
         model_name: str = "meta-llama/Llama-3.2-1B",
@@ -395,13 +449,8 @@ class OptimizablePromptActivations(nn.Module):
         Returns:
             A text prompt that approximates the optimized activations
         """
-        # This is a placeholder implementation
-        # In a real implementation, we would use techniques similar to those in
-        # "Universal and Transferable Adversarial Attacks on Aligned Language Models"
-        # to find a text prompt that produces activations close to our optimized ones
-        raise NotImplementedError(
-            "Converting optimized activations back to text is not yet implemented"
-        )
+        # For now, use the argmax decoder as a simple baseline
+        return self.argmax_decode(model_name=model_name, device=device)
 
     def optimize(
         self,
