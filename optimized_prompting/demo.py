@@ -172,7 +172,7 @@ def main():
 
     # Ensure the cache directory exists
     os.makedirs(CACHE_DIR, exist_ok=True)
-    
+
     # Save the activations to a file
     save_path = os.path.join(CACHE_DIR, "demo_activations.pt")
     print(f"\n2. Saving activations to {save_path}")
@@ -185,34 +185,19 @@ def main():
     print("Activations loaded successfully")
     print(f"Loaded activations shape: {loaded_activations.activations[0].shape}")
 
-    # Create a clone of the activations
-    print("\n4. Creating a clone of the activations")
-    cloned_activations = activations.clone()
-    print(f"Cloned activations shape: {cloned_activations.activations[0].shape}")
-
-    # Demonstrate that the clone is independent
-    print("\n5. Demonstrating independence of the clone")
-    # Modify the original
-    with torch.no_grad():
-        activations.activations[0][0, 0] = 999.0
-    print(f"Original activation[0][0, 0]: {activations.activations[0][0, 0].item()}")
-    print(
-        f"Cloned activation[0][0, 0]: {cloned_activations.activations[0][0, 0].item()}"
-    )
-
     # Demonstrate optimization of activations
-    print("\n6. Demonstrating optimization of activations")
+    print("\n4. Demonstrating optimization of activations")
 
     # Target text that we want the model to generate
     target_text = args.target_text
     print(f"Target text: {target_text}")
 
     # Create a copy for optimization
-    optimized_activations = cloned_activations.clone()
+    optimized_activations = activations.clone()
 
     if args.use_real_model and model is not None and tokenizer is not None:
         print(
-            "\nPerforming actual optimization to maximize the probability of generating the target text..."
+            "\nPerforming optimization to maximize the probability of generating the target text..."
         )
 
         # Tokenize the target text
@@ -222,67 +207,67 @@ def main():
         def compute_loss(model_outputs, target_ids):
             """
             Compute the cross-entropy loss for the continuation tokens only.
-            
+
             The model output contains both prompt activations and continuation tokens.
             We only want to optimize based on how well the continuation matches our target.
-            
+
             Process:
             1. Extract continuation logits (skip prompt tokens)
             2. Pad shorter sequence to match longer one using appropriate tokens
             3. Compute cross-entropy loss on aligned sequences
-            
+
             Args:
                 model_outputs: Model outputs containing logits for full sequence
                 target_ids: Target token IDs to optimize towards
-                
+
             Returns:
                 Cross-entropy loss computed only on continuation tokens
             """
             logits = model_outputs.logits
             loss_fct = torch.nn.CrossEntropyLoss()
-            
+
             # Extract continuation logits (skip prompt tokens)
             # The logits sequence is: [prompt_tokens, continuation_tokens]
             # We only compute loss on the continuation part
             prompt_length = optimized_activations.num_tokens
             continuation_logits = logits[:, prompt_length:, :]
-            
+
             # Prepare target tokens (skip first token for next-token prediction)
             target_continuation = target_ids[:, 1:]
-            
+
             continuation_length = continuation_logits.shape[1]
             target_length = target_continuation.shape[1]
-            
+
             if continuation_length <= 0:
                 # No continuation tokens to compute loss on
                 return torch.tensor(0.0, device=device, requires_grad=True)
-            
+
             # Handle length mismatches with padding
             if continuation_length > target_length:
                 # Continuation is longer than target - pad target with EOS tokens
                 # This encourages the model to generate EOS when target sequence ends
                 pad_length = continuation_length - target_length
                 eos_padding = torch.full(
-                    (target_continuation.shape[0], pad_length), 
-                    tokenizer.eos_token_id, 
-                    device=device, 
-                    dtype=target_continuation.dtype
+                    (target_continuation.shape[0], pad_length),
+                    tokenizer.eos_token_id,
+                    device=device,
+                    dtype=target_continuation.dtype,
                 )
                 padded_target = torch.cat([target_continuation, eos_padding], dim=1)
                 relevant_logits = continuation_logits
                 relevant_targets = padded_target
-                
+
             elif target_length > continuation_length:
                 # Target is longer than continuation - truncate target to match continuation
                 # We can only compute loss on the tokens the model actually generated
                 relevant_logits = continuation_logits
                 relevant_targets = target_continuation[:, :continuation_length]
-                
+
             else:
                 # Lengths match - use as-is
                 relevant_logits = continuation_logits
                 relevant_targets = target_continuation
-            
+
             # Compute cross-entropy loss
             loss = loss_fct(
                 relevant_logits.contiguous().view(-1, relevant_logits.size(-1)),
@@ -379,14 +364,12 @@ def main():
         # Simulate optimization by making small random changes
         print("\nSimulating optimization by making small random changes...")
         with torch.no_grad():
-            for i in range(len(optimized_activations.activations)):
+            for optimized_activation in optimized_activations.activations:
                 # Add small random noise to simulate optimization
-                noise = torch.randn_like(optimized_activations.activations[i]) * 0.01
-                optimized_activations.activations[i] += noise
+                noise = torch.randn_like(optimized_activation) * 0.01
+                optimized_activation += noise  # type: ignore
 
-    # Compare original and "optimized" activations
-    print("\nComparing original vs 'optimized' activations:")
-    for i in range(len(cloned_activations.activations)):
+    for i, _ in enumerate(cloned_activations.activations):
         diff = torch.mean(
             torch.abs(
                 optimized_activations.activations[i] - cloned_activations.activations[i]
