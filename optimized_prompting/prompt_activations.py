@@ -14,6 +14,80 @@ from transformers import AutoModelForCausalLM
 from transformers import AutoTokenizer
 
 
+def compute_loss(model_outputs, target_ids, prompt_length, tokenizer, device):
+    """
+    Compute the cross-entropy loss for the continuation tokens only.
+    
+    The model output contains both prompt activations and continuation tokens.
+    We only want to optimize based on how well the continuation matches our target.
+    
+    Process:
+    1. Extract continuation logits (skip prompt tokens)
+    2. Pad shorter sequence to match longer one using appropriate tokens
+    3. Compute cross-entropy loss on aligned sequences
+    
+    Args:
+        model_outputs: Model outputs containing logits for full sequence
+        target_ids: Target token IDs to optimize towards
+        prompt_length: Number of tokens in the prompt (to skip when computing loss)
+        tokenizer: Tokenizer instance for accessing special tokens like EOS
+        device: Device to place tensors on
+        
+    Returns:
+        Cross-entropy loss computed only on continuation tokens
+    """
+    logits = model_outputs.logits
+    loss_fct = torch.nn.CrossEntropyLoss()
+    
+    # Extract continuation logits (skip prompt tokens)
+    # The logits sequence is: [prompt_tokens, continuation_tokens]
+    # We only compute loss on the continuation part
+    continuation_logits = logits[:, prompt_length:, :]
+    
+    # Prepare target tokens (skip first token for next-token prediction)
+    target_continuation = target_ids[:, 1:]
+    
+    continuation_length = continuation_logits.shape[1]
+    target_length = target_continuation.shape[1]
+    
+    if continuation_length <= 0:
+        # No continuation tokens to compute loss on
+        return torch.tensor(0.0, device=device, requires_grad=True)
+    
+    # Handle length mismatches with padding
+    if continuation_length > target_length:
+        # Continuation is longer than target - pad target with EOS tokens
+        # This encourages the model to generate EOS when target sequence ends
+        pad_length = continuation_length - target_length
+        eos_padding = torch.full(
+            (target_continuation.shape[0], pad_length), 
+            tokenizer.eos_token_id, 
+            device=device, 
+            dtype=target_continuation.dtype
+        )
+        padded_target = torch.cat([target_continuation, eos_padding], dim=1)
+        relevant_logits = continuation_logits
+        relevant_targets = padded_target
+        
+    elif target_length > continuation_length:
+        # Target is longer than continuation - truncate target to match continuation
+        # We can only compute loss on the tokens the model actually generated
+        relevant_logits = continuation_logits
+        relevant_targets = target_continuation[:, :continuation_length]
+        
+    else:
+        # Lengths match - use as-is
+        relevant_logits = continuation_logits
+        relevant_targets = target_continuation
+    
+    # Compute cross-entropy loss
+    loss = loss_fct(
+        relevant_logits.contiguous().view(-1, relevant_logits.size(-1)),
+        relevant_targets.contiguous().view(-1),
+    )
+    return loss
+
+
 class OptimizablePromptActivations(nn.Module):
     """
     A class for storing and optimizing prompt activations.
