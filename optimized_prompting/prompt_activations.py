@@ -6,7 +6,7 @@ cached prompt activations from language models, specifically designed
 to work with the Llama v3 architecture.
 """
 
-from typing import Optional
+from typing import Optional, Tuple
 
 import torch
 import torch.nn as nn
@@ -145,6 +145,127 @@ class OptimizablePromptActivations(nn.Module):
 
         return activations_obj
 
+    def _get_model_layers(self, model: nn.Module) -> list:
+        """
+        Get the transformer layers from a model, handling different architectures.
+        
+        This method encapsulates model-specific logic for accessing layers.
+        
+        Args:
+            model: The transformer model
+            
+        Returns:
+            List of transformer layer modules
+            
+        Raises:
+            ValueError: If the model architecture is not supported
+        """
+        # Try different model architectures
+        if hasattr(model, 'model') and hasattr(model.model, 'layers'):
+            # Llama-style models (LlamaForCausalLM)
+            return model.model.layers
+        elif hasattr(model, 'model') and hasattr(model.model, 'decoder') and hasattr(model.model.decoder, 'layers'):
+            # OPT-style models (OPTForCausalLM)
+            return model.model.decoder.layers
+        elif hasattr(model, 'transformer') and hasattr(model.transformer, 'h'):
+            # GPT2-style models (GPT2LMHeadModel)
+            return model.transformer.h
+        elif hasattr(model, 'bert') and hasattr(model.bert, 'encoder') and hasattr(model.bert.encoder, 'layer'):
+            # BERT-style models (BertModel)
+            return model.bert.encoder.layer
+        else:
+            raise ValueError(
+                f"Unsupported model architecture: {type(model).__name__}. "
+                f"Expected one of: Llama, OPT, GPT2, or BERT style models."
+            )
+
+    def _create_activation_hook(self, layer_idx: int, input_ids: Optional[torch.Tensor]):
+        """
+        Create a forward hook function for injecting activations at a specific layer.
+        
+        This method encapsulates the hook logic that is common across model types.
+        
+        Args:
+            layer_idx: The index of the layer to hook
+            input_ids: Optional input IDs for continuation
+            
+        Returns:
+            A hook function that can be registered on a model layer
+        """
+        def hook_fn(module, input, output):
+            # Extract hidden states from output (handling tuple vs tensor)
+            if isinstance(output, tuple):
+                hidden_states = output[0]
+            else:
+                hidden_states = output
+            
+            # Get dimensions
+            batch_size = hidden_states.shape[0]
+            device = hidden_states.device
+            
+            # Only process if we have activations for this layer
+            if layer_idx >= len(self.activations):
+                return output
+            
+            # Get our custom activations for this layer
+            custom_activations = self.activations[layer_idx].to(device)
+            
+            # Compute the new hidden states
+            if input_ids is not None and input_ids.shape[1] > 0:
+                # Continuation mode: combine prompt activations with model's continuation
+                new_hidden_states = self._combine_prompt_and_continuation(
+                    custom_activations, hidden_states, batch_size, device
+                )
+            else:
+                # Prompt-only mode: just use our activations
+                seq_len = min(hidden_states.shape[1], self.num_tokens)
+                new_hidden_states = custom_activations[:seq_len].unsqueeze(0).expand(batch_size, -1, -1)
+            
+            # Preserve the output format (tuple vs tensor)
+            if isinstance(output, tuple):
+                return (new_hidden_states,) + output[1:]
+            else:
+                return new_hidden_states
+        
+        return hook_fn
+    
+    def _combine_prompt_and_continuation(
+        self, 
+        custom_activations: torch.Tensor,
+        model_hidden_states: torch.Tensor,
+        batch_size: int,
+        device: torch.device
+    ) -> torch.Tensor:
+        """
+        Combine custom prompt activations with model-generated continuation activations.
+        
+        Args:
+            custom_activations: Our optimized prompt activations
+            model_hidden_states: The model's computed hidden states
+            batch_size: Batch size
+            device: Device to create tensors on
+            
+        Returns:
+            Combined hidden states tensor
+        """
+        prompt_len = self.num_tokens
+        total_len = model_hidden_states.shape[1]
+        
+        # Create combined tensor
+        combined_hidden = torch.zeros(
+            batch_size, total_len, self.hidden_size,
+            device=device, dtype=model_hidden_states.dtype
+        )
+        
+        # Fill in our prompt activations
+        combined_hidden[:, :prompt_len] = custom_activations.unsqueeze(0).expand(batch_size, -1, -1)
+        
+        # Fill in continuation from model if available
+        if total_len > prompt_len:
+            combined_hidden[:, prompt_len:] = model_hidden_states[:, prompt_len:]
+        
+        return combined_hidden
+
     def forward(
         self,
         model: nn.Module,
@@ -165,12 +286,75 @@ class OptimizablePromptActivations(nn.Module):
         Returns:
             The model's output logits
         """
-        # This is a placeholder implementation
-        # In a real implementation, we would need to modify the model's forward pass
-        # to accept our custom activations
-        raise NotImplementedError(
-            "This method needs to be implemented based on the specific model architecture"
-        )
+        # Get model layers (model-specific logic)
+        layers = self._get_model_layers(model)
+        
+        # Register hooks on each layer
+        hooks = []
+        for i, layer in enumerate(layers):
+            hook_fn = self._create_activation_hook(i, input_ids)
+            hook = layer.register_forward_hook(hook_fn)
+            hooks.append(hook)
+        
+        try:
+            # Prepare input tensors
+            full_input_ids, full_attention_mask = self._prepare_inputs(
+                input_ids, attention_mask
+            )
+            
+            # Run the model forward pass
+            outputs = model(
+                input_ids=full_input_ids,
+                attention_mask=full_attention_mask,
+                output_hidden_states=True,
+                use_cache=False  # Disable KV cache for simplicity
+            )
+            
+            return outputs
+            
+        finally:
+            # Always clean up hooks
+            for hook in hooks:
+                hook.remove()
+    
+    def _prepare_inputs(
+        self,
+        input_ids: Optional[torch.Tensor],
+        attention_mask: Optional[torch.Tensor]
+    ) -> Tuple[torch.Tensor, torch.Tensor]:
+        """
+        Prepare input tensors for the model forward pass.
+        
+        Args:
+            input_ids: Optional continuation input IDs
+            attention_mask: Optional attention mask
+            
+        Returns:
+            Tuple of (full_input_ids, full_attention_mask)
+        """
+        if input_ids is not None:
+            # Create dummy prompt tokens and concatenate with continuation
+            prompt_ids = torch.zeros(
+                input_ids.shape[0], self.num_tokens,
+                dtype=input_ids.dtype, device=input_ids.device
+            )
+            full_input_ids = torch.cat([prompt_ids, input_ids], dim=1)
+            
+            # Create attention mask
+            if attention_mask is not None:
+                prompt_mask = torch.ones_like(prompt_ids)
+                full_attention_mask = torch.cat([prompt_mask, attention_mask], dim=1)
+            else:
+                full_attention_mask = torch.ones_like(full_input_ids)
+        else:
+            # Just dummy tokens for prompt-only mode
+            full_input_ids = torch.zeros(
+                1, self.num_tokens,
+                dtype=torch.long, device=self.device
+            )
+            full_attention_mask = torch.ones_like(full_input_ids)
+        
+        return full_input_ids, full_attention_mask
 
     def clone(self) -> "OptimizablePromptActivations":
         """Create a deep copy of this OptimizablePromptActivations object."""
@@ -291,8 +475,7 @@ class OptimizablePromptActivations(nn.Module):
         """
         Run a forward pass through the model using our custom activations.
 
-        This is a placeholder implementation that would need to be adapted
-        based on the specific model architecture being used.
+        This is a wrapper around the forward method for backward compatibility.
 
         Args:
             model: The model to use
@@ -301,52 +484,8 @@ class OptimizablePromptActivations(nn.Module):
         Returns:
             The model's output
         """
-        # This is a simplified implementation
-        # In practice, you would need to modify the model's forward pass
-        # to inject your custom activations at the appropriate layers
-
-        # Create attention mask
-        attention_mask = torch.ones_like(input_ids)
-
-        # Run the model with custom hooks to inject our activations
-        hooks = []
-
-        def inject_activations(module, input, output):
-            # Replace the output with our custom activations
-            # This is a simplified example; actual implementation would depend on model architecture
-            layer_idx = len(hooks) - 1
-            if layer_idx < len(self.activations):
-                # Only modify layers for which we have custom activations
-                batch_size = input[0].shape[0]
-                seq_len = input[0].shape[1]
-
-                # Ensure our activations match the expected shape
-                if seq_len <= self.activations[layer_idx].shape[0]:
-                    # Use our activations for the available sequence length
-                    custom_output = (
-                        self.activations[layer_idx][:seq_len]
-                        .unsqueeze(0)
-                        .expand(batch_size, -1, -1)
-                    )
-                    return custom_output
-
-            # For other layers or if shapes don't match, return original output
-            return output
-
-        # Register hooks for each transformer layer
-        for name, module in model.named_modules():
-            if "layer" in name and isinstance(module, nn.Module):
-                hook = module.register_forward_hook(inject_activations)
-                hooks.append(hook)
-
-        # Forward pass
-        outputs = model(input_ids=input_ids, attention_mask=attention_mask)
-
-        # Remove hooks
-        for hook in hooks:
-            hook.remove()
-
-        return outputs
+        # Simply delegate to the forward method
+        return self.forward(model, input_ids=input_ids)
 
     def save(self, path: str):
         """
