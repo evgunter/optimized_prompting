@@ -377,9 +377,39 @@ def main():
         )
         print(f"Layer {i} mean absolute difference: {diff.item():.6f}")
 
+    # Demonstrate argmax decoding
+    print("\n7. Demonstrating argmax decoding from activations")
+    
+    # Test argmax decoding on original activations
+    if args.use_real_model and model is not None:
+        print("\nDecoding original activations back to text using argmax...")
+        try:
+            original_decoded = activations.argmax_decode(
+                model_name=model_name, device=device
+            )
+            print(f"Original prompt was: {prompt_text.strip()}")
+            print(f"Argmax decoded text: {original_decoded}")
+            
+            # Test with different temperatures
+            print("\nTesting different temperature values:")
+            for temp in [0.5, 1.0, 1.5]:
+                temp_decoded = activations.argmax_decode(
+                    model_name=model_name, device=device, temperature=temp
+                )
+                print(f"Temperature {temp}: {temp_decoded}")
+                
+        except Exception as e:
+            print(f"Error during argmax decoding: {e}")
+            print("This might happen if the model architecture doesn't support the forward method properly.")
+    
+    elif args.use_dummy:
+        print("\nUsing dummy model - argmax decoding would work similarly with a real model")
+        print("The argmax decoder takes the most likely token at each position")
+        print("based on the logits computed from the stored activations.")
+
     # Save the optimized activations
     optimized_save_path = os.path.join(CACHE_DIR, "demo_optimized_activations.pt")
-    print(f"\nSaving optimized activations to {optimized_save_path}")
+    print(f"\n8. Saving optimized activations to {optimized_save_path}")
     optimized_activations.save(optimized_save_path)
     print("Optimized activations saved successfully")
 
@@ -397,10 +427,18 @@ def main():
     print("-" * 50)
     print(
         """
+Summary of implemented features:
+1. ✓ Create optimizable prompt activations from text
+2. ✓ Save and load activations to/from files  
+3. ✓ Clone activations for independent manipulation
+4. ✓ Optimize activations using gradient descent
+5. ✓ Argmax decoding from activations back to text
+
 Next steps:
-1. Implement the forward method in OptimizablePromptActivations for better optimization
-2. Implement the to_text method to convert optimized activations back to text
+1. Improve the argmax decoder with better handling of model architectures
+2. Implement more sophisticated decoding methods (beam search, nucleus sampling)
 3. Experiment with different target texts and optimization parameters
+4. Add evaluation metrics for decoding quality
 """
     )
 
