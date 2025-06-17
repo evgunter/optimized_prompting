@@ -13,6 +13,9 @@ import sys
 import torch
 from optimized_prompting import OptimizablePromptActivations
 
+# Global cache directory for storing model outputs and activations
+CACHE_DIR = ".model-cache"
+
 
 class ModelLoadingError(Exception):
     """Exception raised when there is an error loading a model."""
@@ -167,8 +170,11 @@ def main():
         print("Use --use-dummy to use a dummy model for demonstration purposes")
         return 1
 
+    # Ensure the cache directory exists
+    os.makedirs(CACHE_DIR, exist_ok=True)
+    
     # Save the activations to a file
-    save_path = "demo_activations.pt"
+    save_path = os.path.join(CACHE_DIR, "demo_activations.pt")
     print(f"\n2. Saving activations to {save_path}")
     activations.save(save_path)
     print("Activations saved successfully")
@@ -268,7 +274,7 @@ def main():
             plt.xlabel("Step")
             plt.ylabel("Loss")
             plt.grid(True)
-            loss_plot_path = "optimization_loss.png"
+            loss_plot_path = os.path.join(CACHE_DIR, "optimization_loss.png")
             plt.savefig(loss_plot_path)
             print(f"\nLoss curve saved to {loss_plot_path}")
         except ImportError:
@@ -333,7 +339,7 @@ def main():
         print(f"Layer {i} mean absolute difference: {diff.item():.6f}")
 
     # Save the optimized activations
-    optimized_save_path = "demo_optimized_activations.pt"
+    optimized_save_path = os.path.join(CACHE_DIR, "demo_optimized_activations.pt")
     print(f"\nSaving optimized activations to {optimized_save_path}")
     optimized_activations.save(optimized_save_path)
     print("Optimized activations saved successfully")
