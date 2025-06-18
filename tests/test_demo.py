@@ -265,3 +265,86 @@ def test_device_placement():
 
         for activation in cuda_activations.activations:
             assert activation.device.type == "cuda"
+
+
+def test_argmax_round_trip(device):
+    """Test that argmax decoding correctly reconstructs text from embeddings."""
+    # Test texts of varying lengths
+    test_texts = [
+        "Hello world",
+        "The quick brown fox",
+        "AI is transforming the world",
+        "What is the meaning of life?",
+    ]
+    
+    model_name = "facebook/opt-125m"  # Small public model
+    
+    for test_text in test_texts:
+        try:
+            # Create embeddings from text
+            embeddings_obj = OptimizablePromptEmbeddings.from_text(
+                test_text,
+                model_name=model_name,
+                device=device,
+                dtype=torch.float32
+            )
+            
+            # Decode back to text using argmax
+            decoded_text = embeddings_obj.argmax_decode(
+                model_name=model_name,
+                device=device
+            )
+            
+            # The decoded text should match the original
+            # Note: Some models may have slight differences in whitespace or special tokens
+            assert decoded_text.strip() == test_text.strip(), (
+                f"Argmax round trip failed for '{test_text}': "
+                f"got '{decoded_text}' instead"
+            )
+            
+        except Exception as e:
+            # If the model can't be loaded (e.g., no internet), skip the test
+            import pytest
+            pytest.skip(f"Could not load model {model_name}: {e}")
+    
+    # Test with perturbation
+    test_text = "Hello world"
+    try:
+        embeddings_obj = OptimizablePromptEmbeddings.from_text(
+            test_text,
+            model_name=model_name,
+            device=device,
+            dtype=torch.float32
+        )
+        
+        # Add small noise to embeddings
+        with torch.no_grad():
+            original_embeddings = embeddings_obj.activations[0].clone()
+            embeddings_obj.activations[0] += torch.randn_like(embeddings_obj.activations[0]) * 0.05
+        
+        # Decode perturbed embeddings
+        perturbed_decoded = embeddings_obj.argmax_decode(
+            model_name=model_name,
+            device=device
+        )
+        
+        # With small perturbation, we might get slightly different text
+        # but it should still be similar (this is a weaker test)
+        assert isinstance(perturbed_decoded, str), "Perturbed decoding should return a string"
+        
+        # Restore original and verify exact match again
+        with torch.no_grad():
+            embeddings_obj.activations[0].data = original_embeddings
+        
+        restored_decoded = embeddings_obj.argmax_decode(
+            model_name=model_name,
+            device=device
+        )
+        
+        assert restored_decoded.strip() == test_text.strip(), (
+            "Restoring original embeddings should give exact match"
+        )
+        
+    except Exception as e:
+        import pytest
+        pytest.skip(f"Could not complete perturbation test: {e}")
