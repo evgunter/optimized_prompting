@@ -145,8 +145,16 @@ def optimize_activations(
         optimizer.zero_grad()
 
         # Forward pass using our custom activations
+        # Since we're optimizing the full prompt, we need to pass the full target
         outputs = optimized_activations.forward(model, target_tokens[:, :-1])
-        loss = compute_loss(outputs, target_tokens, len(prompt_text), tokenizer, device)
+        # The prompt_length should be the number of tokens in the optimized prompt
+        loss = compute_loss(
+            outputs,
+            target_tokens,
+            optimized_activations.num_tokens,
+            tokenizer,
+            device,
+        )
 
         # Backward pass and optimization step
         loss.backward()
@@ -185,13 +193,17 @@ def generate_and_evaluate_text(
 ):
     """Generate text using optimized activations and evaluate results."""
     print("\nGenerating text with optimized activations...")
-    input_ids = tokenizer(
-        "What is a famous landmark in San Francisco?",
-        return_tensors="pt",
-    ).input_ids.to(device)
+    # We don't need to re-tokenize since the prompt already includes the question
+    # Just generate continuation from the optimized prompt activations
+
+    # Create dummy input_ids to trigger continuation generation
+    # We use a single token to trigger generation after our prompt
+    continuation_start = tokenizer.encode(
+        " ", add_special_tokens=False, return_tensors="pt"
+    ).to(device)
 
     # Try to use the forward method with the optimized activations
-    outputs = optimized_activations.forward(model, input_ids)
+    outputs = optimized_activations.forward(model, continuation_start)
     generated_ids = model.generate(
         inputs_embeds=outputs.hidden_states[-1],
         max_new_tokens=50,
@@ -201,7 +213,7 @@ def generate_and_evaluate_text(
     )
 
     generated_text = tokenizer.decode(generated_ids[0], skip_special_tokens=True)
-    print(f"\nGenerated text: {generated_text}")
+    print(f"\nGenerated text: '{generated_text}'")
 
     # Check if the target text appears in the generated text
     if target_text.lower() in generated_text.lower():
@@ -211,9 +223,6 @@ def generate_and_evaluate_text(
     else:
         print(
             f"\nThe target text '{target_text}' does not appear in the generated output."
-        )
-        print(
-            "This is expected as the optimization process is complex and may require more steps or tuning."
         )
 
 
