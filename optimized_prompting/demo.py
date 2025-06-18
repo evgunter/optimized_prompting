@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Demo script for using OptimizablePromptActivations.
+Demo script for using OptimizablePromptEmbeddings.
 
 This script demonstrates how to create, save, load, and use
 optimizable prompt activations from the optimized_prompting library.
@@ -11,7 +11,7 @@ import os
 import sys
 
 import torch
-from optimized_prompting import OptimizablePromptActivations, compute_loss
+from optimized_prompting import OptimizablePromptEmbeddings, compute_loss
 
 # Global cache directory for storing model outputs and activations
 CACHE_DIR = ".model-cache"
@@ -56,7 +56,7 @@ def create_activations_and_model(args, device, prompt_text):
             )
 
             # Create activations from the real model
-            activations = OptimizablePromptActivations.from_text(
+            activations = OptimizablePromptEmbeddings.from_text(
                 text=prompt_text, model_name=model_name, device=device
             )
             print(
@@ -79,7 +79,7 @@ def create_activations_and_model(args, device, prompt_text):
     elif args.use_dummy:
         # Use dummy model for demonstration purposes
         print("Creating a small random instance for demonstration purposes...")
-        activations = OptimizablePromptActivations(
+        activations = OptimizablePromptEmbeddings(
             hidden_size=128, num_layers=4, num_tokens=20, device=device
         )
         print(
@@ -257,7 +257,7 @@ def argmax_decode_activations(activations, model_name, device):
     """Core function to perform argmax decoding from activations.
     
     Args:
-        activations: OptimizablePromptActivations to decode
+        activations: OptimizablePromptEmbeddings to decode
         model_name: Name of the model to use for decoding
         device: Device to run decoding on
         
@@ -283,7 +283,7 @@ def demonstrate_argmax_decoding(activations, model_name, device, prompt_text):
 def create_argument_parser():
     """Create and return the argument parser for the demo script."""
     parser = argparse.ArgumentParser(
-        description="Demonstrate OptimizablePromptActivations"
+        description="Demonstrate OptimizablePromptEmbeddings"
     )
     parser.add_argument(
         "--use-real-model",
@@ -333,7 +333,7 @@ def create_argument_parser():
 
 
 def main():
-    """Run a demonstration of OptimizablePromptActivations."""
+    """Run a demonstration of OptimizablePromptEmbeddings."""
     # Parse command line arguments
     parser = create_argument_parser()
     args = parser.parse_args()
@@ -343,7 +343,7 @@ def main():
         print("Error: Cannot specify both --use-real-model and --use-dummy")
         return 1
 
-    print("Demonstration of OptimizablePromptActivations")
+    print("Demonstration of OptimizablePromptEmbeddings")
     print("-" * 50)
 
     # Check if CUDA is available

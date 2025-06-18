@@ -1,9 +1,9 @@
 """
-Module for working with optimizable prompt activations.
+Module for working with optimizable prompt embeddings and activations.
 
 This module provides functionality to create, manipulate, and optimize
-cached prompt activations from language models, specifically designed
-to work with the Llama v3 architecture.
+cached prompt embeddings and activations from language models, designed
+to work with various transformer architectures.
 """
 
 from typing import Optional, Tuple
@@ -88,13 +88,13 @@ def compute_loss(model_outputs, target_ids, prompt_length, tokenizer, device):
     return loss
 
 
-class OptimizablePromptActivations(nn.Module):
+class OptimizablePromptEmbeddings(nn.Module):
     """
-    A class for storing and optimizing prompt activations.
+    A class for storing and optimizing prompt embeddings and activations.
 
-    This class stores the activations from a prompt in a way that allows them
+    This class stores the embeddings and hidden states from a prompt in a way that allows them
     to be optimized using gradient-based methods. It can be initialized from
-    a text prompt using the Llama v3 architecture.
+    a text prompt using various transformer architectures.
     """
 
     def __init__(
@@ -106,7 +106,7 @@ class OptimizablePromptActivations(nn.Module):
         dtype: torch.dtype = torch.float32,
     ):
         """
-        Initialize an empty OptimizablePromptActivations object.
+        Initialize an empty OptimizablePromptEmbeddings object.
 
         Args:
             hidden_size: The hidden size of the model
@@ -128,8 +128,9 @@ class OptimizablePromptActivations(nn.Module):
 
     def _initialize_activations(self):
         """Initialize the activation tensors with random values."""
-        # Create a parameter for each layer's activations
+        # Create a parameter for embeddings and each layer's activations
         # Shape: [num_tokens, hidden_size]
+        # Note: We now store num_layers + 1 tensors (embeddings + all layer outputs)
         self.activations = nn.ParameterList(
             [
                 nn.Parameter(
@@ -140,7 +141,7 @@ class OptimizablePromptActivations(nn.Module):
                         dtype=self.dtype,
                     )
                 )
-                for _ in range(self.num_layers)
+                for _ in range(self.num_layers + 1)  # +1 for embeddings
             ]
         )
 
@@ -156,9 +157,9 @@ class OptimizablePromptActivations(nn.Module):
         device: Optional[torch.device] = None,
         dtype: torch.dtype = torch.float32,
         use_cache: bool = True,
-    ) -> "OptimizablePromptActivations":
+    ) -> "OptimizablePromptEmbeddings":
         """
-        Create an OptimizablePromptActivations object from a text prompt.
+        Create an OptimizablePromptEmbeddings object from a text prompt.
 
         Args:
             text: The text prompt to use
@@ -168,7 +169,7 @@ class OptimizablePromptActivations(nn.Module):
             use_cache: Whether to use the KV cache when running the model
 
         Returns:
-            An OptimizablePromptActivations object initialized with the
+            An OptimizablePromptEmbeddings object initialized with the
             activations from the text prompt
         """
         if device is None:
@@ -209,10 +210,8 @@ class OptimizablePromptActivations(nn.Module):
             # Extract hidden states
             hidden_states = outputs.hidden_states
 
-            # Copy the hidden states to our parameters
-            for layer_idx, layer_hidden_states in enumerate(
-                hidden_states[1:]
-            ):  # Skip the embedding layer
+            # Copy the hidden states to our parameters (including embeddings)
+            for layer_idx, layer_hidden_states in enumerate(hidden_states):
                 activations_obj.activations[layer_idx].data.copy_(
                     layer_hidden_states[0]
                 )
@@ -289,11 +288,13 @@ class OptimizablePromptActivations(nn.Module):
             device = hidden_states.device
 
             # Only process if we have activations for this layer
-            if layer_idx >= len(self.activations):
+            # Note: layer_idx is transformer layer index, we need to offset by 1 for embeddings
+            activation_idx = layer_idx + 1  # +1 because activations[0] is embeddings
+            if activation_idx >= len(self.activations):
                 return output
 
             # Get our custom activations for this layer
-            custom_activations = self.activations[layer_idx].to(device)
+            custom_activations = self.activations[activation_idx].to(device)
 
             # Compute the new hidden states
             if input_ids is not None and input_ids.shape[1] > 0:
@@ -447,9 +448,9 @@ class OptimizablePromptActivations(nn.Module):
 
         return full_input_ids, full_attention_mask
 
-    def clone(self) -> "OptimizablePromptActivations":
-        """Create a deep copy of this OptimizablePromptActivations object."""
-        new_obj = OptimizablePromptActivations(
+    def clone(self) -> "OptimizablePromptEmbeddings":
+        """Create a deep copy of this OptimizablePromptEmbeddings object."""
+        new_obj = OptimizablePromptEmbeddings(
             hidden_size=self.hidden_size,
             num_layers=self.num_layers,
             num_tokens=self.num_tokens,
@@ -518,12 +519,12 @@ class OptimizablePromptActivations(nn.Module):
             vocab_size = embed_layer.weight.shape[0]
             all_embeddings = embed_layer.weight  # Shape: [vocab_size, hidden_size]
 
-            # Use the first layer activations (closest to embedding space)
-            first_layer_activations = self.activations[0]  # Shape: [num_tokens, hidden_size]
+            # Use the actual embeddings (first element in activations)
+            embeddings = self.activations[0]  # Shape: [num_tokens, hidden_size]
 
             # Normalize embeddings and activations for cosine similarity
             norm_embeddings = torch.nn.functional.normalize(all_embeddings, p=2, dim=-1)
-            norm_activations = torch.nn.functional.normalize(first_layer_activations, p=2, dim=-1)
+            norm_activations = torch.nn.functional.normalize(embeddings, p=2, dim=-1)
 
             # Compute cosine similarity between each activation and all embeddings
             # Shape: [num_tokens, vocab_size]
@@ -574,7 +575,7 @@ class OptimizablePromptActivations(nn.Module):
         num_steps: int = 100,
         device: Optional[torch.device] = None,
         verbose: bool = True,
-    ) -> "OptimizablePromptActivations":
+    ) -> "OptimizablePromptEmbeddings":
         """
         Optimize the activations using gradient descent to produce a target output.
 
@@ -668,7 +669,7 @@ class OptimizablePromptActivations(nn.Module):
     @classmethod
     def load(
         cls, path: str, device: Optional[torch.device] = None
-    ) -> "OptimizablePromptActivations":
+    ) -> "OptimizablePromptEmbeddings":
         """
         Load optimized activations from a file.
 
@@ -677,7 +678,7 @@ class OptimizablePromptActivations(nn.Module):
             device: The device to load the activations to
 
         Returns:
-            An OptimizablePromptActivations object with the loaded activations
+            An OptimizablePromptEmbeddings object with the loaded activations
         """
         state_dict = torch.load(path, map_location=device)
 

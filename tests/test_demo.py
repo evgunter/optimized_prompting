@@ -13,7 +13,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import pytest
 import torch
-from optimized_prompting import OptimizablePromptActivations
+from optimized_prompting import OptimizablePromptEmbeddings
 from optimized_prompting.demo import (
     create_argument_parser,
     save_and_load_activations,
@@ -74,7 +74,7 @@ def test_create_argument_parser():
 def test_save_and_load_activations(device, temp_dir):
     """Test saving activations to file."""
     # Create dummy activations
-    activations = OptimizablePromptActivations(
+    activations = OptimizablePromptEmbeddings(
         hidden_size=64, num_layers=2, num_tokens=10, device=device
     )
 
@@ -86,7 +86,7 @@ def test_save_and_load_activations(device, temp_dir):
     assert save_path == os.path.join(temp_dir, "demo_activations.pt")
 
     # Verify we can load the saved activations
-    loaded_activations = OptimizablePromptActivations.load(save_path, device=device)
+    loaded_activations = OptimizablePromptEmbeddings.load(save_path, device=device)
     assert len(loaded_activations.activations) == len(activations.activations)
     assert loaded_activations.activations[0].shape == activations.activations[0].shape
 
@@ -94,7 +94,7 @@ def test_save_and_load_activations(device, temp_dir):
 def test_compare_activations(device, capsys):
     """Test comparing original and optimized activations."""
     # Create two sets of activations
-    original = OptimizablePromptActivations(
+    original = OptimizablePromptEmbeddings(
         hidden_size=64, num_layers=2, num_tokens=10, device=device
     )
     optimized = original.clone()
@@ -125,7 +125,7 @@ def test_compare_activations(device, capsys):
 def test_simulate_dummy_optimization(device):
     """Test dummy optimization simulation."""
     # Create activations
-    activations = OptimizablePromptActivations(
+    activations = OptimizablePromptEmbeddings(
         hidden_size=64, num_layers=2, num_tokens=10, device=device
     )
 
@@ -178,7 +178,7 @@ def test_save_loss_plot_with_matplotlib(temp_dir):
 
 def test_argmax_decode_activations_core_function(device):
     """Test core argmax decoding function logic."""
-    activations = OptimizablePromptActivations(
+    activations = OptimizablePromptEmbeddings(
         hidden_size=64, num_layers=2, num_tokens=10, device=device
     )
 
@@ -204,7 +204,7 @@ def test_argmax_decode_activations_core_function(device):
 
 def test_activations_clone(device):
     """Test that cloning activations creates independent copies."""
-    original = OptimizablePromptActivations(
+    original = OptimizablePromptEmbeddings(
         hidden_size=64, num_layers=2, num_tokens=10, device=device
     )
 
@@ -228,7 +228,7 @@ def test_activation_shapes(device):
     num_layers = 4
     num_tokens = 20
 
-    activations = OptimizablePromptActivations(
+    activations = OptimizablePromptEmbeddings(
         hidden_size=hidden_size,
         num_layers=num_layers,
         num_tokens=num_tokens,
@@ -249,7 +249,7 @@ def test_activation_shapes(device):
 def test_device_placement():
     """Test that activations are placed on correct device."""
     # Test CPU device
-    cpu_activations = OptimizablePromptActivations(
+    cpu_activations = OptimizablePromptEmbeddings(
         hidden_size=64, num_layers=2, num_tokens=10, device=torch.device("cpu")
     )
 
@@ -259,7 +259,7 @@ def test_device_placement():
     # Test CUDA device if available
     if torch.cuda.is_available():
         cuda_device = torch.device("cuda")
-        cuda_activations = OptimizablePromptActivations(
+        cuda_activations = OptimizablePromptEmbeddings(
             hidden_size=64, num_layers=2, num_tokens=10, device=cuda_device
         )
 
