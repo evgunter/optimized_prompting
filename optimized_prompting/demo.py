@@ -342,14 +342,15 @@ def main():
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     print(f"Using device: {device}")
 
-    # Example prompt text
-    prompt_text = """
-    You are an AI assistant that helps users with questions about landmarks.
+    prompt_text = """You are an AI assistant that helps users with questions about landmarks.
     Please provide clear, concise, and accurate responses.
+
+    User: What is a famous landmark in San Francisco?
+    Assistant:
     """
 
-    print("\n1. Creating optimizable prompt activations from text")
-    print(f"Prompt text: {prompt_text}")
+    print("\n1. Creating optimizable prompt activations from combined prompt")
+    print(f"Full prompt text: {prompt_text}")
 
     # Create optimizable prompt activations from text
     print("Attempting to create optimizable prompt activations...")
@@ -383,7 +384,6 @@ def main():
             model,
             tokenizer,
             target_text,
-            prompt_text,
             device,
             args.learning_rate,
             args.num_steps,
