@@ -85,14 +85,15 @@ def main():
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     print(f"Using device: {device}")
 
-    # Example prompt text
-    prompt_text = """
-    You are an AI assistant that helps users with questions about landmarks.
+    prompt_text = """You are an AI assistant that helps users with questions about landmarks.
     Please provide clear, concise, and accurate responses.
+
+    User: What is a famous landmark in San Francisco?
+    Assistant:
     """
 
-    print("\n1. Creating optimizable prompt activations from text")
-    print(f"Prompt text: {prompt_text}")
+    print("\n1. Creating optimizable prompt activations from combined prompt")
+    print(f"Full prompt text: {prompt_text}")
 
     # Create optimizable prompt activations from text
     print("Attempting to create optimizable prompt activations...")
@@ -117,6 +118,9 @@ def main():
         try:
             # Load the model and tokenizer
             tokenizer = AutoTokenizer.from_pretrained(model_name)
+            # Set pad_token to eos_token if not set
+            if tokenizer.pad_token is None:
+                tokenizer.pad_token = tokenizer.eos_token
             model = AutoModelForCausalLM.from_pretrained(
                 model_name,
                 torch_dtype=(
@@ -162,6 +166,9 @@ def main():
         model_name = "facebook/opt-125m"  # Use a small model as reference
         print(f"Loading dummy model and tokenizer based on {model_name}...")
         tokenizer = AutoTokenizer.from_pretrained(model_name)
+        # Set pad_token to eos_token if not set
+        if tokenizer.pad_token is None:
+            tokenizer.pad_token = tokenizer.eos_token
         model = AutoModelForCausalLM.from_pretrained(model_name, device_map=device)
     else:
         # Neither --use-real-model nor --use-dummy was specified
@@ -212,9 +219,15 @@ def main():
             optimizer.zero_grad()
 
             # Forward pass using our custom activations
+            # Since we're optimizing the full prompt, we need to pass the full target
             outputs = optimized_activations.forward(model, target_tokens[:, :-1])
+            # The prompt_length should be the number of tokens in the optimized prompt
             loss = compute_loss(
-                outputs, target_tokens, len(prompt_text), tokenizer, device
+                outputs,
+                target_tokens,
+                optimized_activations.num_tokens,
+                tokenizer,
+                device,
             )
 
             # Backward pass and optimization step
@@ -250,24 +263,48 @@ def main():
 
         # Try to generate text using the optimized activations
         print("\nGenerating text with optimized activations...")
-        # Use the optimized activations to generate text
-        # This is a simplified approach and may not work perfectly
-        input_ids = tokenizer(
-            "What is a famous landmark in San Francisco?",
-            return_tensors="pt",
-        ).input_ids.to(device)
+        # We don't need to re-tokenize since the prompt already includes the question
+        # Just generate continuation from the optimized prompt activations
 
-        # Try to use the forward method with the optimized activations
-        outputs = optimized_activations.forward(model, input_ids)
-        generated_ids = model.generate(
-            inputs_embeds=outputs.hidden_states[-1],
-            max_length=50,
-            do_sample=True,
-            top_p=0.9,
-            temperature=0.7,
-        )
+        # Create dummy input_ids to trigger continuation generation
+        # We use a single token to trigger generation after our prompt
+        continuation_start = tokenizer.encode(
+            " ", add_special_tokens=False, return_tensors="pt"
+        ).to(device)
 
-        generated_text = tokenizer.decode(generated_ids[0], skip_special_tokens=True)
+        # Use the forward method with continuation tokens
+        outputs = optimized_activations.forward(model, input_ids=continuation_start)
+
+        # Get the logits and generate the next token predictions
+        # We'll use a simple greedy decoding for clarity
+        with torch.no_grad():
+            generated_tokens = []
+            current_token = continuation_start
+
+            for _ in range(20):  # Generate up to 20 tokens
+                outputs = optimized_activations.forward(model, input_ids=current_token)
+                next_token_logits = outputs.logits[0, -1, :]
+                next_token = torch.argmax(
+                    next_token_logits, dim=-1, keepdim=True
+                ).unsqueeze(0)
+                generated_tokens.append(next_token)
+
+                # Stop if we generate an EOS token
+                if next_token.item() == tokenizer.eos_token_id:
+                    break
+
+                # Prepare for next iteration
+                current_token = torch.cat([current_token, next_token], dim=1)
+
+            # Decode the generated tokens
+            if generated_tokens:
+                generated_ids = torch.cat(generated_tokens, dim=1)
+                generated_text = tokenizer.decode(
+                    generated_ids[0], skip_special_tokens=True
+                )
+            else:
+                generated_text = "[No tokens generated]"
+
         print(f"\nGenerated text: {generated_text}")
 
         # Check if the target text appears in the generated text
