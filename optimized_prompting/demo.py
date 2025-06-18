@@ -63,7 +63,7 @@ def main():
     parser.add_argument(
         "--num-steps",
         type=int,
-        default=50,
+        default=10,
         help="Number of optimization steps",
     )
     parser.add_argument(
@@ -180,15 +180,7 @@ def main():
     print("Activations saved successfully")
 
     # Load the activations from the file
-    print(f"\nLoading activations from {save_path}")
-    loaded_activations = OptimizablePromptActivations.load(save_path, device=device)
-    print("Activations loaded successfully")
-    print(f"Loaded activations shape: {loaded_activations.activations[0].shape}")
-
-    # Create a clone of the activations
-    print("\nCreating a clone of the activations")
-    cloned_activations = activations.clone()
-    print(f"Cloned activations shape: {cloned_activations.activations[0].shape}")
+    # loaded_activations = OptimizablePromptActivations.load(save_path, device=device)
 
     # Demonstrate optimization of activations
     print("\nDemonstrating optimization of activations")
@@ -198,7 +190,7 @@ def main():
     print(f"Target text: {target_text}")
 
     # Create a copy for optimization
-    optimized_activations = cloned_activations.clone()
+    optimized_activations = activations.clone()
 
     if args.use_real_model and model is not None and tokenizer is not None:
         print(
@@ -221,7 +213,9 @@ def main():
 
             # Forward pass using our custom activations
             outputs = optimized_activations.forward(model, target_tokens[:, :-1])
-            loss = compute_loss(outputs, target_tokens)
+            loss = compute_loss(
+                outputs, target_tokens, len(prompt_text), tokenizer, device
+            )
 
             # Backward pass and optimization step
             loss.backward()
@@ -302,11 +296,9 @@ def main():
                 noise = torch.randn_like(optimized_activation) * 0.01
                 optimized_activation += noise  # type: ignore
 
-    for i, _ in enumerate(cloned_activations.activations):
+    for i, _ in enumerate(activations.activations):
         diff = torch.mean(
-            torch.abs(
-                optimized_activations.activations[i] - cloned_activations.activations[i]
-            )
+            torch.abs(optimized_activations.activations[i] - activations.activations[i])
         )
         print(f"Layer {i} mean absolute difference: {diff.item():.6f}")
 
@@ -316,26 +308,11 @@ def main():
     # Test argmax decoding on original activations
     if args.use_real_model and model is not None:
         print("\nDecoding original activations back to text using argmax...")
-        try:
-            original_decoded = activations.argmax_decode(
-                model_name=model_name, device=device
-            )
-            print(f"Original prompt was: {prompt_text.strip()}")
-            print(f"Argmax decoded text: {original_decoded}")
-
-            # Test with different temperatures
-            print("\nTesting different temperature values:")
-            for temp in [0.5, 1.0, 1.5]:
-                temp_decoded = activations.argmax_decode(
-                    model_name=model_name, device=device, temperature=temp
-                )
-                print(f"Temperature {temp}: {temp_decoded}")
-
-        except Exception as e:
-            print(f"Error during argmax decoding: {e}")
-            print(
-                "This might happen if the model architecture doesn't support the forward method properly."
-            )
+        original_decoded = activations.argmax_decode(
+            model_name=model_name, device=device
+        )
+        print(f"Original prompt was: {prompt_text.strip()}")
+        print(f"Argmax decoded text: {original_decoded}")
 
     elif args.use_dummy:
         print(

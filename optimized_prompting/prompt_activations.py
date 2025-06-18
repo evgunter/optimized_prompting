@@ -468,8 +468,6 @@ class OptimizablePromptActivations(nn.Module):
         self,
         model_name: str = "meta-llama/Llama-3.2-1B",
         device: Optional[torch.device] = None,
-        max_length: int = 50,
-        temperature: float = 1.0,
     ) -> str:
         """
         Decode the activations back into text using argmax sampling.
@@ -502,10 +500,6 @@ class OptimizablePromptActivations(nn.Module):
             # Use the forward method to get model outputs
             outputs = self.forward(model)
             logits = outputs.logits
-
-            # Apply temperature scaling if specified
-            if temperature != 1.0:
-                logits = logits / temperature
 
             # Take argmax to get the most likely tokens
             predicted_token_ids = torch.argmax(logits, dim=-1)
