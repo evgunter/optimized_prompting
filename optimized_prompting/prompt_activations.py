@@ -470,17 +470,15 @@ class OptimizablePromptActivations(nn.Module):
         device: Optional[torch.device] = None,
     ) -> str:
         """
-        Decode the activations back into text using argmax sampling.
+        Decode the activations back into text by finding the closest tokens in embedding space.
 
-        This method uses a simple approach: it takes the argmax of the logits
-        at each position to generate the most likely token sequence from the
-        optimized activations.
+        This method finds the token embeddings that are closest to our optimized
+        activations using cosine similarity. This gives direct feedback about what
+        tokens the optimized embeddings represent without going through the full model.
 
         Args:
             model_name: The name of the model to use for decoding
             device: The device to use for computation
-            max_length: Maximum length of the generated text
-            temperature: Temperature for softmax (1.0 = no temperature scaling)
 
         Returns:
             The decoded text string
@@ -495,20 +493,47 @@ class OptimizablePromptActivations(nn.Module):
         )
         model.eval()
 
-        # Get the logits from our activations
         with torch.no_grad():
-            # Use the forward method to get model outputs
-            outputs = self.forward(model)
-            logits = outputs.logits
+            # Get the embedding layer based on model architecture
+            if hasattr(model, "model") and hasattr(model.model, "embed_tokens"):
+                # Llama-style models
+                embed_layer = model.model.embed_tokens
+            elif (
+                hasattr(model, "model")
+                and hasattr(model.model, "decoder")
+                and hasattr(model.model.decoder, "embed_tokens")
+            ):
+                # OPT-style models
+                embed_layer = model.model.decoder.embed_tokens
+            elif hasattr(model, "transformer") and hasattr(model.transformer, "wte"):
+                # GPT2-style models
+                embed_layer = model.transformer.wte
+            elif hasattr(model, "get_input_embeddings"):
+                # Generic fallback
+                embed_layer = model.get_input_embeddings()
+            else:
+                raise ValueError(f"Cannot find embedding layer for model type: {type(model)}")
 
-            # Take argmax to get the most likely tokens
-            predicted_token_ids = torch.argmax(logits, dim=-1)
+            # Get all token embeddings from the model
+            vocab_size = embed_layer.weight.shape[0]
+            all_embeddings = embed_layer.weight  # Shape: [vocab_size, hidden_size]
 
-            # Extract only the prompt tokens (our activations correspond to these)
-            prompt_tokens = predicted_token_ids[0, : self.num_tokens]
+            # Use the first layer activations (closest to embedding space)
+            first_layer_activations = self.activations[0]  # Shape: [num_tokens, hidden_size]
+
+            # Normalize embeddings and activations for cosine similarity
+            norm_embeddings = torch.nn.functional.normalize(all_embeddings, p=2, dim=-1)
+            norm_activations = torch.nn.functional.normalize(first_layer_activations, p=2, dim=-1)
+
+            # Compute cosine similarity between each activation and all embeddings
+            # Shape: [num_tokens, vocab_size]
+            similarities = torch.matmul(norm_activations, norm_embeddings.T)
+
+            # Find the token with highest similarity for each position
+            closest_token_ids = torch.argmax(similarities, dim=-1)
 
             # Decode the tokens back to text
-            decoded_text = tokenizer.decode(prompt_tokens, skip_special_tokens=True)
+            decoded_text = tokenizer.decode(closest_token_ids, skip_special_tokens=True)
 
         return decoded_text
 
