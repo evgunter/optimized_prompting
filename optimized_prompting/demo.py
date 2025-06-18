@@ -117,7 +117,6 @@ def optimize_activations(
     model,
     tokenizer,
     target_text,
-    prompt_text,
     device,
     learning_rate,
     num_steps,
@@ -255,29 +254,16 @@ def compare_activations(original_activations, optimized_activations):
 
 def argmax_decode_activations(activations, model_name, device):
     """Core function to perform argmax decoding from activations.
-    
+
     Args:
         activations: OptimizablePromptEmbeddings to decode
         model_name: Name of the model to use for decoding
         device: Device to run decoding on
-        
+
     Returns:
         str: The decoded text
     """
     return activations.argmax_decode(model_name=model_name, device=device)
-
-
-def demonstrate_argmax_decoding(activations, model_name, device, prompt_text):
-    """Demonstrate argmax decoding from activations with demo output."""
-    print("\n7. Demonstrating argmax decoding from activations")
-
-    # Test argmax decoding on original activations
-    print("\nDecoding original activations back to text using argmax...")
-    original_decoded = argmax_decode_activations(activations, model_name, device)
-    print(f"Original prompt was: {prompt_text.strip()}")
-    print(f"Argmax decoded text: {original_decoded}")
-    
-    return original_decoded
 
 
 def create_argument_parser():
@@ -392,7 +378,6 @@ def main():
             model,
             tokenizer,
             target_text,
-            prompt_text,
             device,
             args.learning_rate,
             args.num_steps,
@@ -418,85 +403,36 @@ def main():
 
     # Demonstrate argmax decoding (only for real models)
     if args.use_real_model:
-        original_decoded = demonstrate_argmax_decoding(
-            activations, model_name, device, prompt_text
+        optimized_decoded = argmax_decode_activations(
+            optimized_activations, model_name, device
         )
     else:
-        original_decoded = None
+        optimized_decoded = None
 
     # New step: Feed argmax decoded text back through the model
     print("\n8. Feeding argmax decoded text back through the model")
 
-    if args.use_real_model and model is not None and original_decoded is not None:
+    if args.use_real_model and model is not None and optimized_decoded is not None:
         print("\nProcessing argmax decoded text through the model...")
 
         # Tokenize the argmax decoded text
-        argmax_inputs = tokenizer(original_decoded, return_tensors="pt").to(device)
-        argmax_input_ids = argmax_inputs["input_ids"]
+        optimized_inputs = tokenizer(optimized_decoded, return_tensors="pt").to(device)
+        optimized_input_ids = optimized_inputs["input_ids"]
 
         # Run the model on the argmax decoded text
         with torch.no_grad():
             argmax_outputs = model(
-                input_ids=argmax_input_ids,
-                attention_mask=argmax_inputs["attention_mask"],
+                input_ids=optimized_input_ids,
+                attention_mask=optimized_inputs["attention_mask"],
                 output_hidden_states=True,
             )
 
-            # Compute the loss compared to the original prompt
-            # Tokenize the original prompt for comparison
-            original_tokens = tokenizer(prompt_text, return_tensors="pt").input_ids.to(
-                device
-            )
-
-            # Compute cross-entropy loss between argmax output and original
-            if argmax_input_ids.shape[1] > 1:
-                # Compute loss for next-token prediction
-                loss_fct = torch.nn.CrossEntropyLoss()
-
-                # Get the logits for all but the last position
-                shift_logits = argmax_outputs.logits[:, :-1, :].contiguous()
-                # Get the targets (all but the first token)
-                shift_labels = argmax_input_ids[:, 1:].contiguous()
-
-                # Calculate perplexity loss
-                perplexity_loss = loss_fct(
-                    shift_logits.view(-1, shift_logits.size(-1)), shift_labels.view(-1)
-                )
-
-                perplexity = torch.exp(perplexity_loss)
-
-                print(f"\nPerplexity of argmax decoded text: {perplexity.item():.4f}")
-                print(f"Loss of argmax decoded text: {perplexity_loss.item():.4f}")
-
-                # Also compute loss compared to original if lengths match
-                min_len = min(original_tokens.shape[1], argmax_input_ids.shape[1])
-                if min_len > 1:
-                    truncated_original = original_tokens[:, :min_len]
-                    truncated_argmax_logits = argmax_outputs.logits[:, : min_len - 1, :]
-                    truncated_original_targets = truncated_original[:, 1:]
-
-                    reconstruction_loss = loss_fct(
-                        truncated_argmax_logits.contiguous().view(
-                            -1, truncated_argmax_logits.size(-1)
-                        ),
-                        truncated_original_targets.contiguous().view(-1),
-                    )
-
-                    print(
-                        f"\nReconstruction loss (compared to original prompt): {reconstruction_loss.item():.4f}"
-                    )
-                    print(
-                        "(Lower reconstruction loss means the argmax decoding better preserves the original prompt)"
-                    )
-            else:
-                print("\nArgmax decoded text too short to compute meaningful loss.")
-
-            # Generate some continuation from the argmax decoded text
+            # Generate some continuation from the decoded optimized text
             print("\nGenerating continuation from argmax decoded text...")
             generated = model.generate(
-                input_ids=argmax_input_ids,
-                attention_mask=argmax_inputs["attention_mask"],
-                max_length=argmax_input_ids.shape[1] + 20,
+                input_ids=optimized_input_ids,
+                attention_mask=optimized_inputs["attention_mask"],
+                max_length=optimized_input_ids.shape[1] + 20,
                 do_sample=True,
                 top_p=0.9,
                 temperature=0.7,
@@ -504,7 +440,7 @@ def main():
             )
 
             continuation = tokenizer.decode(
-                generated[0][argmax_input_ids.shape[1] :], skip_special_tokens=True
+                generated[0][optimized_input_ids.shape[1] :], skip_special_tokens=True
             )
             print(f"Continuation: '{continuation}'")
 

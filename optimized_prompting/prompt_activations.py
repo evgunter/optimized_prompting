@@ -362,7 +362,7 @@ class OptimizablePromptEmbeddings(nn.Module):
     def forward(
         self,
         model: nn.Module,
-        input_ids: Optional[torch.Tensor] = None,
+        extra_input_ids: Optional[torch.Tensor] = None,
         attention_mask: Optional[torch.Tensor] = None,
     ) -> torch.Tensor:
         """
@@ -373,26 +373,29 @@ class OptimizablePromptEmbeddings(nn.Module):
 
         Args:
             model: The model to use for prediction
-            input_ids: Optional input IDs to append after the prompt
+            extra_input_ids: Optional input IDs to append after the prompt
             attention_mask: Optional attention mask for the input IDs
 
         Returns:
             The model's output logits
         """
+        # TODO: check if this is correct--i don't know how the hooks work exactly, but this is supposed to use the current optimized embeddings
+        # as if they were real embeddings, and then generate a continuation from that.
+
         # Get model layers (model-specific logic)
         layers = self._get_model_layers(model)
 
         # Register hooks on each layer
         hooks = []
         for i, layer in enumerate(layers):
-            hook_fn = self._create_activation_hook(i, input_ids)
+            hook_fn = self._create_activation_hook(i, extra_input_ids)
             hook = layer.register_forward_hook(hook_fn)
             hooks.append(hook)
 
         try:
             # Prepare input tensors
             full_input_ids, full_attention_mask = self._prepare_inputs(
-                input_ids, attention_mask
+                extra_input_ids, attention_mask
             )
 
             # Run the model forward pass
@@ -513,7 +516,9 @@ class OptimizablePromptEmbeddings(nn.Module):
                 # Generic fallback
                 embed_layer = model.get_input_embeddings()
             else:
-                raise ValueError(f"Cannot find embedding layer for model type: {type(model)}")
+                raise ValueError(
+                    f"Cannot find embedding layer for model type: {type(model)}"
+                )
 
             # Get all token embeddings from the model
             vocab_size = embed_layer.weight.shape[0]
@@ -649,7 +654,7 @@ class OptimizablePromptEmbeddings(nn.Module):
             The model's output
         """
         # Simply delegate to the forward method
-        return self.forward(model, input_ids=input_ids)
+        return self.forward(model, extra_input_ids=input_ids)
 
     def save(self, path: str):
         """
