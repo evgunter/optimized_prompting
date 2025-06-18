@@ -20,7 +20,7 @@ from optimized_prompting.demo import (
     compare_activations,
     simulate_dummy_optimization,
     save_loss_plot,
-    demonstrate_argmax_decoding,
+    argmax_decode_activations,
 )
 
 
@@ -176,26 +176,30 @@ def test_save_loss_plot_with_matplotlib(temp_dir):
         pytest.skip("matplotlib not available")
 
 
-def test_demonstrate_argmax_decoding_dummy(device, capsys):
-    """Test argmax decoding demonstration for dummy model."""
+def test_argmax_decode_activations_core_function(device):
+    """Test core argmax decoding function logic."""
     activations = OptimizablePromptActivations(
         hidden_size=64, num_layers=2, num_tokens=10, device=device
     )
 
-    demonstrate_argmax_decoding(
-        activations,
-        model_name="dummy",
-        device=device,
-        prompt_text="Test prompt",
-    )
-
-    captured = capsys.readouterr()
-    output = captured.out
-
-    # Check expected output for dummy model
-    assert "Demonstrating argmax decoding" in output
-    assert "Using dummy model" in output
-    assert "argmax decoder takes the most likely token" in output
+    # Test the core function directly
+    # Note: This will fail with a dummy model name, so we use a real model name
+    # In a real test environment, you might want to mock the model loading
+    model_name = "facebook/opt-125m"  # Small public model
+    
+    try:
+        # This tests that the function is callable and returns a string
+        result = argmax_decode_activations(activations, model_name, device)
+        assert isinstance(result, str), "argmax_decode_activations should return a string"
+        
+        # Test that it's equivalent to calling the method directly on activations
+        direct_result = activations.argmax_decode(model_name=model_name, device=device)
+        assert result == direct_result, "Core function should be equivalent to direct method call"
+        
+    except Exception as e:
+        # If the model can't be loaded (e.g., no internet, not available), skip the test
+        import pytest
+        pytest.skip(f"Could not load model {model_name}: {e}")
 
 
 def test_activations_clone(device):

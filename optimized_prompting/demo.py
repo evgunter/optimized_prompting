@@ -253,15 +253,31 @@ def compare_activations(original_activations, optimized_activations):
         print(f"Layer {i} mean absolute difference: {diff.item():.6f}")
 
 
+def argmax_decode_activations(activations, model_name, device):
+    """Core function to perform argmax decoding from activations.
+    
+    Args:
+        activations: OptimizablePromptActivations to decode
+        model_name: Name of the model to use for decoding
+        device: Device to run decoding on
+        
+    Returns:
+        str: The decoded text
+    """
+    return activations.argmax_decode(model_name=model_name, device=device)
+
+
 def demonstrate_argmax_decoding(activations, model_name, device, prompt_text):
-    """Demonstrate argmax decoding from activations."""
+    """Demonstrate argmax decoding from activations with demo output."""
     print("\n7. Demonstrating argmax decoding from activations")
 
     # Test argmax decoding on original activations
     print("\nDecoding original activations back to text using argmax...")
-    original_decoded = activations.argmax_decode(model_name=model_name, device=device)
+    original_decoded = argmax_decode_activations(activations, model_name, device)
     print(f"Original prompt was: {prompt_text.strip()}")
     print(f"Argmax decoded text: {original_decoded}")
+    
+    return original_decoded
 
 
 def create_argument_parser():
@@ -400,15 +416,18 @@ def main():
     # Compare activations
     compare_activations(activations, optimized_activations)
 
-    # Demonstrate argmax decoding
-    demonstrate_argmax_decoding(
-        activations, args.use_real_model, model_name, device, prompt_text
-    )
+    # Demonstrate argmax decoding (only for real models)
+    if args.use_real_model:
+        original_decoded = demonstrate_argmax_decoding(
+            activations, model_name, device, prompt_text
+        )
+    else:
+        original_decoded = None
 
     # New step: Feed argmax decoded text back through the model
     print("\n8. Feeding argmax decoded text back through the model")
 
-    if args.use_real_model and model is not None:
+    if args.use_real_model and model is not None and original_decoded is not None:
         print("\nProcessing argmax decoded text through the model...")
 
         # Tokenize the argmax decoded text
