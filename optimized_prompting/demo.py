@@ -416,9 +416,90 @@ def main():
         activations, args.use_real_model, model_name, device, prompt_text
     )
 
+    # New step: Feed argmax decoded text back through the model
+    print("\n8. Feeding argmax decoded text back through the model")
+    
+    if args.use_real_model and model is not None:
+        print("\nProcessing argmax decoded text through the model...")
+        
+        # Tokenize the argmax decoded text
+        argmax_inputs = tokenizer(original_decoded, return_tensors="pt").to(device)
+        argmax_input_ids = argmax_inputs["input_ids"]
+        
+        # Run the model on the argmax decoded text
+        with torch.no_grad():
+            argmax_outputs = model(
+                input_ids=argmax_input_ids,
+                attention_mask=argmax_inputs["attention_mask"],
+                output_hidden_states=True,
+            )
+            
+            # Compute the loss compared to the original prompt
+            # Tokenize the original prompt for comparison
+            original_tokens = tokenizer(prompt_text, return_tensors="pt").input_ids.to(device)
+            
+            # Compute cross-entropy loss between argmax output and original
+            if argmax_input_ids.shape[1] > 1:
+                # Compute loss for next-token prediction
+                loss_fct = torch.nn.CrossEntropyLoss()
+                
+                # Get the logits for all but the last position
+                shift_logits = argmax_outputs.logits[:, :-1, :].contiguous()
+                # Get the targets (all but the first token)
+                shift_labels = argmax_input_ids[:, 1:].contiguous()
+                
+                # Calculate perplexity loss
+                perplexity_loss = loss_fct(
+                    shift_logits.view(-1, shift_logits.size(-1)),
+                    shift_labels.view(-1)
+                )
+                
+                perplexity = torch.exp(perplexity_loss)
+                
+                print(f"\nPerplexity of argmax decoded text: {perplexity.item():.4f}")
+                print(f"Loss of argmax decoded text: {perplexity_loss.item():.4f}")
+                
+                # Also compute loss compared to original if lengths match
+                min_len = min(original_tokens.shape[1], argmax_input_ids.shape[1])
+                if min_len > 1:
+                    truncated_original = original_tokens[:, :min_len]
+                    truncated_argmax_logits = argmax_outputs.logits[:, :min_len-1, :]
+                    truncated_original_targets = truncated_original[:, 1:]
+                    
+                    reconstruction_loss = loss_fct(
+                        truncated_argmax_logits.contiguous().view(-1, truncated_argmax_logits.size(-1)),
+                        truncated_original_targets.contiguous().view(-1)
+                    )
+                    
+                    print(f"\nReconstruction loss (compared to original prompt): {reconstruction_loss.item():.4f}")
+                    print("(Lower reconstruction loss means the argmax decoding better preserves the original prompt)")
+            else:
+                print("\nArgmax decoded text too short to compute meaningful loss.")
+                
+            # Generate some continuation from the argmax decoded text
+            print("\nGenerating continuation from argmax decoded text...")
+            generated = model.generate(
+                input_ids=argmax_input_ids,
+                attention_mask=argmax_inputs["attention_mask"],
+                max_length=argmax_input_ids.shape[1] + 20,
+                do_sample=True,
+                top_p=0.9,
+                temperature=0.7,
+                pad_token_id=tokenizer.pad_token_id,
+            )
+            
+            continuation = tokenizer.decode(generated[0][argmax_input_ids.shape[1]:], skip_special_tokens=True)
+            print(f"Continuation: '{continuation}'")
+            
+    elif args.use_dummy:
+        print(
+            "\nUsing dummy model - feeding argmax decoded text back would work similarly with a real model"
+        )
+        print("This step helps verify how well the argmax decoding preserves the original semantics.")
+
     # Save the optimized activations
     optimized_save_path = os.path.join(CACHE_DIR, "demo_optimized_activations.pt")
-    print(f"\n8. Saving optimized activations to {optimized_save_path}")
+    print(f"\n9. Saving optimized activations to {optimized_save_path}")
     optimized_activations.save(optimized_save_path)
     print("Optimized activations saved successfully")
 
