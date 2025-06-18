@@ -37,8 +37,22 @@ The test suite includes tests for all non-model-dependent functionality:
 
 ## Running the Tests
 
+Tests are now written using pytest for better readability and features:
+
 ```bash
-uv run python -m unittest tests.test_demo -v
+# Install dev dependencies (includes pytest)
+uv pip install -e ".[dev]"
+
+# Run the tests
+uv run pytest tests/test_demo.py -v
 ```
 
 All tests pass successfully, confirming that the refactoring maintains the original functionality.
+
+### Pytest Benefits
+
+- Cleaner syntax with simple `assert` statements
+- Better test discovery and output
+- Powerful fixtures for setup/teardown
+- Built-in `capsys` fixture for capturing output
+- More concise and readable test code
