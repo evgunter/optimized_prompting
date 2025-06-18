@@ -327,15 +327,9 @@ def main():
     optimized_activations.save(optimized_save_path)
     print("Optimized activations saved successfully")
 
-    # Clean up
-    if os.path.exists(save_path):
-        os.remove(save_path)
-        print(f"\nRemoved temporary file: {save_path}")
-
-    # Clean up optimized activations file if it exists
-    if os.path.exists(optimized_save_path):
-        os.remove(optimized_save_path)
-        print(f"Removed temporary file: {optimized_save_path}")
+    # Files are saved in .model-cache directory for future use
+    print(f"\nActivations saved in cache directory: {save_path}")
+    print(f"Optimized activations saved in cache directory: {optimized_save_path}")
 
     print("\nDemo completed!")
     print("-" * 50)
