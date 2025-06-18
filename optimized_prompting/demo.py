@@ -23,7 +23,7 @@ class ModelLoadingError(Exception):
 
 def create_activations_and_model(args, device, prompt_text):
     """Create activations and load model based on arguments.
-    
+
     Returns:
         tuple: (activations, model, tokenizer, model_name) or None if error
     """
@@ -124,7 +124,7 @@ def optimize_activations(
     verbose,
 ):
     """Optimize activations to maximize probability of generating target text.
-    
+
     Returns:
         list: Loss values for each optimization step
     """
@@ -136,9 +136,7 @@ def optimize_activations(
     target_tokens = tokenizer(target_text, return_tensors="pt").input_ids.to(device)
 
     # Optimization loop
-    optimizer = torch.optim.Adam(
-        optimized_activations.parameters(), lr=learning_rate
-    )
+    optimizer = torch.optim.Adam(optimized_activations.parameters(), lr=learning_rate)
 
     # Track losses for reporting
     losses = []
@@ -148,9 +146,7 @@ def optimize_activations(
 
         # Forward pass using our custom activations
         outputs = optimized_activations.forward(model, target_tokens[:, :-1])
-        loss = compute_loss(
-            outputs, target_tokens, len(prompt_text), tokenizer, device
-        )
+        loss = compute_loss(outputs, target_tokens, len(prompt_text), tokenizer, device)
 
         # Backward pass and optimization step
         loss.backward()
@@ -159,12 +155,7 @@ def optimize_activations(
         losses.append(loss.item())
 
         # Print progress
-        if (
-            verbose
-            or step == 0
-            or step == num_steps - 1
-            or (step + 1) % 10 == 0
-        ):
+        if verbose or step == 0 or step == num_steps - 1 or (step + 1) % 10 == 0:
             print(f"Step {step + 1}/{num_steps}, Loss: {loss.item():.4f}")
 
     return losses
@@ -203,7 +194,7 @@ def generate_and_evaluate_text(
     outputs = optimized_activations.forward(model, input_ids)
     generated_ids = model.generate(
         inputs_embeds=outputs.hidden_states[-1],
-        max_length=50,
+        max_new_tokens=50,
         do_sample=True,
         top_p=0.9,
         temperature=0.7,
@@ -245,7 +236,10 @@ def compare_activations(original_activations, optimized_activations):
     """Compare original and optimized activations."""
     for i, _ in enumerate(original_activations.activations):
         diff = torch.mean(
-            torch.abs(optimized_activations.activations[i] - original_activations.activations[i])
+            torch.abs(
+                optimized_activations.activations[i]
+                - original_activations.activations[i]
+            )
         )
         print(f"Layer {i} mean absolute difference: {diff.item():.6f}")
 
@@ -384,15 +378,16 @@ def main():
             model,
             tokenizer,
             target_text,
+            prompt_text,
             device,
             args.learning_rate,
             args.num_steps,
             args.verbose,
         )
-        
+
         # Save loss plot
         save_loss_plot(losses, target_text, CACHE_DIR)
-        
+
         # Generate text with optimized activations
         generate_and_evaluate_text(
             optimized_activations,
