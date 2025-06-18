@@ -43,9 +43,11 @@ def compute_loss(model_outputs, target_ids, prompt_length, tokenizer, device):
     # The logits sequence is: [prompt_tokens, continuation_tokens]
     # We only compute loss on the continuation part
     continuation_logits = logits[:, prompt_length:, :]
+    # TODO: verify if this actually contained the prompt in the first place
+    print(f"\ncontinuation_logits.shape: {continuation_logits.shape}")
+    print(f"\nlogits.shape: {logits.shape}")
 
-    # Prepare target tokens (skip first token for next-token prediction)
-    target_continuation = target_ids[:, 1:]
+    target_continuation = target_ids
 
     continuation_length = continuation_logits.shape[1]
     target_length = target_continuation.shape[1]

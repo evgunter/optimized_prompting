@@ -115,6 +115,7 @@ def save_and_load_activations(activations, cache_dir):
 def optimize_activations(
     optimized_activations,
     model,
+    model_name,
     tokenizer,
     target_text,
     device,
@@ -145,14 +146,93 @@ def optimize_activations(
 
         # Forward pass using our custom activations
         # Since we're optimizing the full prompt, we need to pass the full target
-        outputs = optimized_activations.forward(model, target_tokens[:, :-1])
+        # TODO: why is this passing the target at all? that seems wrong--we want to generate the target, not include it in the prompt.
+        # outputs = optimized_activations.forward(model, target_tokens[:, :-1])
+
+        outputs = optimized_activations.forward(
+            model, torch.tensor([[]], dtype=torch.long, device=device)
+        )
+
+        DEMO_GENERATIONS = True
+        if DEMO_GENERATIONS:
+            decoded_optimized = optimized_activations.argmax_decode(
+                model_name=model_name, device=device
+            )
+            print(f"\nargmax input at step {step}: '{decoded_optimized}'")
+
+            # TODO: this would really be ideal with a diffusion model...
+            # TODO: how do these approaches differ?
+            generated_ids = model.generate(
+                inputs_embeds=outputs.hidden_states[-1],
+                max_new_tokens=50,
+                # do_sample=True,
+                do_sample=False,
+                # top_p=0.9,
+                # temperature=0.0,  # deterministic for easier debugging
+            )
+            decoded_outputs = tokenizer.decode(
+                generated_ids[0], skip_special_tokens=True
+            )
+            print(f"\nGenerated text at step {step}: '{decoded_outputs}'")
+
+            # decode outputs
+            # print(
+            #     f"\noutputs.hidden_states[-1].shape: {outputs.hidden_states[-1].shape}"
+            # )
+            # decoded_outputs = tokenizer.decode(
+            #     outputs.hidden_states[-1][0], skip_special_tokens=True
+            # )
+            # print(f"\nGenerated text at step {step}: '{decoded_outputs}'")
+
         # The prompt_length should be the number of tokens in the optimized prompt
-        loss = compute_loss(
-            outputs,
-            target_tokens,
-            optimized_activations.num_tokens,
-            tokenizer,
-            device,
+        # loss = compute_loss(
+        #     outputs,
+        #     target_tokens,
+        #     optimized_activations.num_tokens,
+        #     tokenizer,
+        #     device,
+        # )
+        # TODO: understand above
+        # TODO: fix this temporary
+        # just compare the first target token to the first output logit
+        print(
+            f"\noutputs.hidden_states[-1].shape: {outputs.hidden_states[-1].shape}, dtype: {outputs.hidden_states[-1].dtype}"
+        )
+        print(
+            f"\ntarget_tokens.shape: {target_tokens.shape}, dtype: {target_tokens.dtype}"
+        )
+        # decode the target tokens back into text
+        # TODO remove
+        target_text = tokenizer.decode(target_tokens[0], skip_special_tokens=True)
+        print(f"\ntarget_text: {target_text}")
+
+        # TODO: i don't want this, i want the number of tokens. how can i get that from the hidden states?
+        embedding_dim = outputs.hidden_states[-1].shape[2]
+        # TODO: actually use the built in methods for this
+
+        target_token_onehot = torch.zeros(
+            (1, embedding_dim),
+            dtype=torch.float32,
+            device=device,
+        )
+        target_token_onehot[0, target_tokens[0][0]] = 1.0
+        print(
+            f"target tokens onehot decoded: {tokenizer.decode(target_token_onehot.argmax(dim=1))}"
+        )
+        print(f"\ntarget_token_onehot.shape: {target_token_onehot.shape}")
+        print(
+            f"\noutputs.hidden_states[-1][:, -1].shape: {outputs.hidden_states[-1][:, -1].shape}"
+        )
+        print(f"\ntarget_token_onehot.dtype: {target_token_onehot.dtype}")
+
+        # TODO: clean this up and rewrite it to use einops
+
+        # TODO: which index?
+        # loss = torch.nn.CrossEntropyLoss()(
+        #     outputs.hidden_states[-1][:, -1], target_token_onehot
+        # )
+        loss = torch.nn.CrossEntropyLoss()(
+            outputs.hidden_states[-1][:, 0], target_token_onehot
         )
 
         # Backward pass and optimization step
@@ -376,6 +456,7 @@ def main():
         losses = optimize_activations(
             optimized_activations,
             model,
+            model_name,
             tokenizer,
             target_text,
             device,
@@ -383,6 +464,8 @@ def main():
             args.num_steps,
             args.verbose,
         )
+
+        print(f"\nlosses: {losses}")
 
         # Save loss plot
         save_loss_plot(losses, target_text, CACHE_DIR)
@@ -421,11 +504,6 @@ def main():
 
         # Run the model on the argmax decoded text
         with torch.no_grad():
-            argmax_outputs = model(
-                input_ids=optimized_input_ids,
-                attention_mask=optimized_inputs["attention_mask"],
-                output_hidden_states=True,
-            )
 
             # Generate some continuation from the decoded optimized text
             print("\nGenerating continuation from argmax decoded text...")
