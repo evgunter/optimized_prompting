@@ -241,8 +241,9 @@ def test_activation_shapes(device):
         device=device,
     )
 
-    # Check number of layers
-    assert len(activations.activations) == num_layers
+    # check number of layers.
+    # there should be one for the input and one for the output of each layer
+    assert len(activations.activations) == num_layers + 1
 
     # Check shape of each layer
     for i, activation in enumerate(activations.activations):
