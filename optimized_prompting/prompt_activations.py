@@ -9,8 +9,7 @@ to work with various transformer architectures.
 from typing import Optional, Tuple
 
 import torch
-import torch.nn as nn
-from einops import rearrange, repeat, reduce
+from einops import einsum, rearrange, repeat
 from transformers import AutoModelForCausalLM
 from transformers import AutoTokenizer
 
@@ -85,13 +84,13 @@ def compute_loss(model_outputs, target_ids, prompt_length, tokenizer, device):
 
     # Compute cross-entropy loss using einops for cleaner reshaping
     loss = loss_fct(
-        rearrange(relevant_logits, 'batch seq vocab -> (batch seq) vocab'),
-        rearrange(relevant_targets, 'batch seq -> (batch seq)'),
+        rearrange(relevant_logits, "batch seq vocab -> (batch seq) vocab"),
+        rearrange(relevant_targets, "batch seq -> (batch seq)"),
     )
     return loss
 
 
-class OptimizablePromptEmbeddings(nn.Module):
+class OptimizablePromptEmbeddings(torch.nn.Module):
     """
     A class for storing and optimizing prompt embeddings and activations.
 
@@ -134,9 +133,9 @@ class OptimizablePromptEmbeddings(nn.Module):
         # Create a parameter for embeddings and each layer's activations
         # Shape: [num_tokens, hidden_size]
         # Note: We now store num_layers + 1 tensors (embeddings + all layer outputs)
-        self.activations = nn.ParameterList(
+        self.activations = torch.nn.ParameterList(
             [
-                nn.Parameter(
+                torch.nn.Parameter(
                     torch.randn(
                         self.num_tokens,
                         self.hidden_size,
@@ -150,7 +149,7 @@ class OptimizablePromptEmbeddings(nn.Module):
 
         # Initialize with small random values
         for activation in self.activations:
-            nn.init.normal_(activation, mean=0.0, std=0.02)
+            torch.nn.init.normal_(activation, mean=0.0, std=0.02)
 
     @classmethod
     def from_text(
@@ -221,7 +220,7 @@ class OptimizablePromptEmbeddings(nn.Module):
 
         return activations_obj
 
-    def _get_model_layers(self, model: nn.Module) -> list:
+    def _get_model_layers(self, model: torch.nn.Module) -> list:
         """
         Get the transformer layers from a model, handling different architectures.
 
@@ -309,7 +308,9 @@ class OptimizablePromptEmbeddings(nn.Module):
                 # Prompt-only mode: just use our activations
                 seq_len = min(hidden_states.shape[1], self.num_tokens)
                 new_hidden_states = repeat(
-                    custom_activations[:seq_len], 'seq hidden -> batch seq hidden', batch=batch_size
+                    custom_activations[:seq_len],
+                    "seq hidden -> batch seq hidden",
+                    batch=batch_size,
                 )
 
             # Preserve the output format (tuple vs tensor)
@@ -353,7 +354,7 @@ class OptimizablePromptEmbeddings(nn.Module):
 
         # Fill in our prompt activations
         combined_hidden[:, :prompt_len] = repeat(
-            custom_activations, 'seq hidden -> batch seq hidden', batch=batch_size
+            custom_activations, "seq hidden -> batch seq hidden", batch=batch_size
         )
 
         # Fill in continuation from model if available
@@ -364,7 +365,7 @@ class OptimizablePromptEmbeddings(nn.Module):
 
     def forward(
         self,
-        model: nn.Module,
+        model: torch.nn.Module,
         extra_input_ids: Optional[torch.Tensor] = None,
         attention_mask: Optional[torch.Tensor] = None,
     ) -> torch.Tensor:
@@ -465,8 +466,8 @@ class OptimizablePromptEmbeddings(nn.Module):
         )
 
         # Copy the activations
-        new_obj.activations = nn.ParameterList(
-            [nn.Parameter(activation.clone()) for activation in self.activations]
+        new_obj.activations = torch.nn.ParameterList(
+            [torch.nn.Parameter(activation.clone()) for activation in self.activations]
         )
 
         return new_obj
@@ -524,19 +525,27 @@ class OptimizablePromptEmbeddings(nn.Module):
                 )
 
             # Get all token embeddings from the model
-            vocab_size = embed_layer.weight.shape[0]
-            all_embeddings = embed_layer.weight  # Shape: [vocab_size, hidden_size]
+            token_embeddings = embed_layer.weight  # Shape: [vocab_size, hidden_size]
 
-            # Use the actual embeddings (first element in activations)
-            embeddings = self.activations[0]  # Shape: [num_tokens, hidden_size]
+            # Get the learned embeddings (first element in activations)
+            learned_embeddings = self.activations[0]  # Shape: [num_tokens, hidden_size]
 
-            # Normalize embeddings and activations for cosine similarity
-            norm_embeddings = torch.nn.functional.normalize(all_embeddings, p=2, dim=-1)
-            norm_activations = torch.nn.functional.normalize(embeddings, p=2, dim=-1)
+            # Normalize token embeddings and learned embeddings for cosine similarity
+            # Shape: [vocab_size, hidden_size]
+            norm_token_embeddings = torch.nn.functional.normalize(
+                token_embeddings, p=2, dim=-1
+            )
+            # Shape: [num_tokens, hidden_size]
+            norm_learned_embeddings = torch.nn.functional.normalize(
+                learned_embeddings, p=2, dim=-1
+            )
 
             # Compute cosine similarity between each activation and all embeddings
-            # Shape: [num_tokens, vocab_size]
-            similarities = torch.matmul(norm_activations, rearrange(norm_embeddings, 'vocab hidden -> hidden vocab'))
+            similarities = einsum(
+                norm_learned_embeddings,
+                norm_token_embeddings,
+                "num_tokens hidden, vocab_size hidden -> num_tokens vocab_size",
+            )
 
             # Find the token with highest similarity for each position
             closest_token_ids = torch.argmax(similarities, dim=-1)
@@ -577,7 +586,7 @@ class OptimizablePromptEmbeddings(nn.Module):
 
     def optimize(
         self,
-        model: nn.Module,
+        model: torch.nn.Module,
         target_text: str,
         learning_rate: float = 0.01,
         num_steps: int = 100,
@@ -627,9 +636,9 @@ class OptimizablePromptEmbeddings(nn.Module):
             logits = outputs.logits
 
             # Calculate loss (cross-entropy between logits and target tokens)
-            loss = nn.CrossEntropyLoss()(
-                rearrange(logits, 'batch seq vocab -> (batch seq) vocab'),
-                rearrange(target_ids[:, 1:], 'batch seq -> (batch seq)')
+            loss = torch.nn.CrossEntropyLoss()(
+                rearrange(logits, "batch seq vocab -> (batch seq) vocab"),
+                rearrange(target_ids[:, 1:], "batch seq -> (batch seq)"),
             )
 
             # Backward pass
@@ -643,7 +652,7 @@ class OptimizablePromptEmbeddings(nn.Module):
         return self
 
     def _forward_with_activations(
-        self, model: nn.Module, input_ids: torch.Tensor
+        self, model: torch.nn.Module, input_ids: torch.Tensor
     ) -> torch.Tensor:
         """
         Run a forward pass through the model using our custom activations.
@@ -699,9 +708,9 @@ class OptimizablePromptEmbeddings(nn.Module):
         )
 
         # Load the activations
-        obj.activations = nn.ParameterList(
+        obj.activations = torch.nn.ParameterList(
             [
-                nn.Parameter(
+                torch.nn.Parameter(
                     activation.to(device if device is not None else torch.device("cpu"))
                 )
                 for activation in state_dict["activations"]

@@ -189,8 +189,9 @@ def test_save_loss_plot_with_matplotlib(temp_dir):
 
 def test_argmax_decode_activations_core_function(device):
     """Test core argmax decoding function logic."""
+    hidden_size = 768  # matching facebook/opt-125m
     activations = OptimizablePromptEmbeddings(
-        hidden_size=64, num_layers=2, num_tokens=10, device=device
+        hidden_size=hidden_size, num_layers=2, num_tokens=10, device=device
     )
 
     # Test the core function directly
