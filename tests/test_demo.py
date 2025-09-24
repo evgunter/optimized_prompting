@@ -9,12 +9,14 @@ import shutil
 from unittest.mock import patch
 import sys
 
+# TODO: what's up with this?
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import pytest
 import torch
 from optimized_prompting import OptimizablePromptEmbeddings
 from optimized_prompting.demo import (
+    USE_MATPLOTLIB,
     create_argument_parser,
     save_and_load_activations,
     compare_activations,
@@ -150,8 +152,8 @@ def test_save_loss_plot_without_matplotlib(temp_dir, capsys):
     """Test loss plot saving when matplotlib is not available."""
     losses = [10.0, 8.5, 7.2, 6.1, 5.5, 5.2, 5.0, 4.9, 4.8, 4.7]
 
-    # Mock matplotlib import to raise ImportError
-    with patch.dict(sys.modules, {"matplotlib.pyplot": None}):
+    # set USE_MATPLOTLIB to False for this test only
+    with patch("optimized_prompting.demo.USE_MATPLOTLIB", False):
         save_loss_plot(losses, "Test Target", temp_dir)
 
         captured = capsys.readouterr()
@@ -162,8 +164,7 @@ def test_save_loss_plot_with_matplotlib(temp_dir):
     """Test loss plot saving when matplotlib is available."""
     losses = [10.0, 8.5, 7.2, 6.1, 5.5, 5.2, 5.0, 4.9, 4.8, 4.7]
 
-    try:
-        import matplotlib.pyplot as plt
+    if USE_MATPLOTLIB:
 
         # matplotlib is available, test normal operation
         save_loss_plot(losses, "Test Target", temp_dir)
@@ -171,7 +172,7 @@ def test_save_loss_plot_with_matplotlib(temp_dir):
         # Check that plot file was created
         plot_path = os.path.join(temp_dir, "optimization_loss.png")
         assert os.path.exists(plot_path)
-    except ImportError:
+    else:
         # Skip this test if matplotlib is not installed
         pytest.skip("matplotlib not available")
 
@@ -186,19 +187,24 @@ def test_argmax_decode_activations_core_function(device):
     # Note: This will fail with a dummy model name, so we use a real model name
     # In a real test environment, you might want to mock the model loading
     model_name = "facebook/opt-125m"  # Small public model
-    
+
     try:
         # This tests that the function is callable and returns a string
         result = argmax_decode_activations(activations, model_name, device)
-        assert isinstance(result, str), "argmax_decode_activations should return a string"
-        
+        assert isinstance(
+            result, str
+        ), "argmax_decode_activations should return a string"
+
         # Test that it's equivalent to calling the method directly on activations
         direct_result = activations.argmax_decode(model_name=model_name, device=device)
-        assert result == direct_result, "Core function should be equivalent to direct method call"
-        
+        assert (
+            result == direct_result
+        ), "Core function should be equivalent to direct method call"
+
     except Exception as e:
         # If the model can't be loaded (e.g., no internet, not available), skip the test
         import pytest
+
         pytest.skip(f"Could not load model {model_name}: {e}")
 
 
@@ -276,75 +282,72 @@ def test_argmax_round_trip(device):
         "AI is transforming the world",
         "What is the meaning of life?",
     ]
-    
+
     model_name = "facebook/opt-125m"  # Small public model
-    
+
     for test_text in test_texts:
         try:
             # Create embeddings from text
             embeddings_obj = OptimizablePromptEmbeddings.from_text(
-                test_text,
-                model_name=model_name,
-                device=device,
-                dtype=torch.float32
+                test_text, model_name=model_name, device=device, dtype=torch.float32
             )
-            
+
             # Decode back to text using argmax
             decoded_text = embeddings_obj.argmax_decode(
-                model_name=model_name,
-                device=device
+                model_name=model_name, device=device
             )
-            
+
             # The decoded text should match the original
             # Note: Some models may have slight differences in whitespace or special tokens
             assert decoded_text.strip() == test_text.strip(), (
                 f"Argmax round trip failed for '{test_text}': "
                 f"got '{decoded_text}' instead"
             )
-            
+
         except Exception as e:
             # If the model can't be loaded (e.g., no internet), skip the test
             import pytest
+
             pytest.skip(f"Could not load model {model_name}: {e}")
-    
+
     # Test with perturbation
     test_text = "Hello world"
     try:
         embeddings_obj = OptimizablePromptEmbeddings.from_text(
-            test_text,
-            model_name=model_name,
-            device=device,
-            dtype=torch.float32
+            test_text, model_name=model_name, device=device, dtype=torch.float32
         )
-        
+
         # Add small noise to embeddings
         with torch.no_grad():
             original_embeddings = embeddings_obj.activations[0].clone()
-            embeddings_obj.activations[0] += torch.randn_like(embeddings_obj.activations[0]) * 0.05
-        
+            embeddings_obj.activations[0] += (
+                torch.randn_like(embeddings_obj.activations[0]) * 0.05
+            )
+
         # Decode perturbed embeddings
         perturbed_decoded = embeddings_obj.argmax_decode(
-            model_name=model_name,
-            device=device
+            model_name=model_name, device=device
         )
-        
+
         # With small perturbation, we might get slightly different text
         # but it should still be similar (this is a weaker test)
-        assert isinstance(perturbed_decoded, str), "Perturbed decoding should return a string"
-        
+        assert isinstance(
+            perturbed_decoded, str
+        ), "Perturbed decoding should return a string"
+
         # Restore original and verify exact match again
         with torch.no_grad():
             embeddings_obj.activations[0].data = original_embeddings
-        
+
         restored_decoded = embeddings_obj.argmax_decode(
-            model_name=model_name,
-            device=device
+            model_name=model_name, device=device
         )
-        
-        assert restored_decoded.strip() == test_text.strip(), (
-            "Restoring original embeddings should give exact match"
-        )
-        
+
+        assert (
+            restored_decoded.strip() == test_text.strip()
+        ), "Restoring original embeddings should give exact match"
+
     except Exception as e:
         import pytest
+
         pytest.skip(f"Could not complete perturbation test: {e}")

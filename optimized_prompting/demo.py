@@ -10,6 +10,14 @@ import argparse
 import os
 import sys
 
+try:
+    import matplotlib.pyplot as plt
+
+    USE_MATPLOTLIB = True
+except ImportError:
+    USE_MATPLOTLIB = False
+
+
 import torch
 from optimized_prompting import OptimizablePromptEmbeddings, compute_loss
 
@@ -250,9 +258,7 @@ def optimize_activations(
 
 def save_loss_plot(losses, target_text, cache_dir):
     """Save a plot of the optimization loss curve."""
-    try:
-        import matplotlib.pyplot as plt
-
+    if USE_MATPLOTLIB:
         plt.figure(figsize=(10, 5))
         plt.plot(losses)
         plt.title(f"Loss during optimization for '{target_text}'")
@@ -263,7 +269,7 @@ def save_loss_plot(losses, target_text, cache_dir):
         plt.savefig(loss_plot_path)
         plt.close()
         print(f"\nLoss curve saved to {loss_plot_path}")
-    except ImportError:
+    else:
         print("\nMatplotlib not available. Skipping loss curve visualization.")
 
 
