@@ -214,33 +214,15 @@ def optimize_activations(
         target_text = tokenizer.decode(target_tokens[0], skip_special_tokens=True)
         print(f"\ntarget_text: {target_text}")
 
-        # TODO: i don't want this, i want the number of tokens. how can i get that from the hidden states?
-        embedding_dim = outputs.hidden_states[-1].shape[2]
-        # TODO: actually use the built in methods for this
-
-        target_token_onehot = torch.zeros(
-            (1, embedding_dim),
-            dtype=torch.float32,
-            device=device,
-        )
-        target_token_onehot[0, target_tokens[0][0]] = 1.0
-        print(
-            f"target tokens onehot decoded: {tokenizer.decode(target_token_onehot.argmax(dim=1))}"
-        )
-        print(f"\ntarget_token_onehot.shape: {target_token_onehot.shape}")
-        print(
-            f"\noutputs.hidden_states[-1][:, -1].shape: {outputs.hidden_states[-1][:, -1].shape}"
-        )
-        print(f"\ntarget_token_onehot.dtype: {target_token_onehot.dtype}")
-
-        # TODO: clean this up and rewrite it to use einops
-
-        # TODO: which index?
-        # loss = torch.nn.CrossEntropyLoss()(
-        #     outputs.hidden_states[-1][:, -1], target_token_onehot
-        # )
+        # Get model's language modeling head to compute logits
+        # Pass the hidden states through the language modeling head to get logits
+        lm_logits = model.lm_head(outputs.hidden_states[-1])  # [batch_size, seq_len, vocab_size]
+        
+        # Use the logits from the last token position for loss calculation
+        # Compare against the target token (first token of target_tokens)
         loss = torch.nn.CrossEntropyLoss()(
-            outputs.hidden_states[-1][:, 0], target_token_onehot
+            lm_logits[:, -1, :],  # logits for last position: [batch_size, vocab_size] 
+            target_tokens[:, 0]   # first target token: [batch_size]
         )
 
         # Backward pass and optimization step
