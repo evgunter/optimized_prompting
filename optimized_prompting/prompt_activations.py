@@ -10,6 +10,7 @@ from typing import Optional, Tuple
 
 import torch
 import torch.nn as nn
+from einops import rearrange, repeat, reduce
 from transformers import AutoModelForCausalLM
 from transformers import AutoTokenizer
 
@@ -82,10 +83,10 @@ def compute_loss(model_outputs, target_ids, prompt_length, tokenizer, device):
         relevant_logits = continuation_logits
         relevant_targets = target_continuation
 
-    # Compute cross-entropy loss
+    # Compute cross-entropy loss using einops for cleaner reshaping
     loss = loss_fct(
-        relevant_logits.contiguous().view(-1, relevant_logits.size(-1)),
-        relevant_targets.contiguous().view(-1),
+        rearrange(relevant_logits, 'batch seq vocab -> (batch seq) vocab'),
+        rearrange(relevant_targets, 'batch seq -> (batch seq)'),
     )
     return loss
 
@@ -307,8 +308,8 @@ class OptimizablePromptEmbeddings(nn.Module):
             else:
                 # Prompt-only mode: just use our activations
                 seq_len = min(hidden_states.shape[1], self.num_tokens)
-                new_hidden_states = (
-                    custom_activations[:seq_len].unsqueeze(0).expand(batch_size, -1, -1)
+                new_hidden_states = repeat(
+                    custom_activations[:seq_len], 'seq hidden -> batch seq hidden', batch=batch_size
                 )
 
             # Preserve the output format (tuple vs tensor)
@@ -351,8 +352,8 @@ class OptimizablePromptEmbeddings(nn.Module):
         )
 
         # Fill in our prompt activations
-        combined_hidden[:, :prompt_len] = custom_activations.unsqueeze(0).expand(
-            batch_size, -1, -1
+        combined_hidden[:, :prompt_len] = repeat(
+            custom_activations, 'seq hidden -> batch seq hidden', batch=batch_size
         )
 
         # Fill in continuation from model if available
@@ -535,7 +536,7 @@ class OptimizablePromptEmbeddings(nn.Module):
 
             # Compute cosine similarity between each activation and all embeddings
             # Shape: [num_tokens, vocab_size]
-            similarities = torch.matmul(norm_activations, norm_embeddings.T)
+            similarities = torch.matmul(norm_activations, rearrange(norm_embeddings, 'vocab hidden -> hidden vocab'))
 
             # Find the token with highest similarity for each position
             closest_token_ids = torch.argmax(similarities, dim=-1)
@@ -627,7 +628,8 @@ class OptimizablePromptEmbeddings(nn.Module):
 
             # Calculate loss (cross-entropy between logits and target tokens)
             loss = nn.CrossEntropyLoss()(
-                logits.view(-1, logits.size(-1)), target_ids[:, 1:].view(-1)
+                rearrange(logits, 'batch seq vocab -> (batch seq) vocab'),
+                rearrange(target_ids[:, 1:], 'batch seq -> (batch seq)')
             )
 
             # Backward pass
