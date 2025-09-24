@@ -25,6 +25,16 @@ from optimized_prompting.demo import (
     argmax_decode_activations,
 )
 
+# set to True to not require tests which load models to pass
+OFFLINE = False
+
+
+def skip_if_offline(e):
+    if OFFLINE:
+        pytest.skip(f"Test failed, possibly because of no internet: {e}")
+    else:
+        raise e
+
 
 @pytest.fixture
 def device():
@@ -203,9 +213,7 @@ def test_argmax_decode_activations_core_function(device):
 
     except Exception as e:
         # If the model can't be loaded (e.g., no internet, not available), skip the test
-        import pytest
-
-        pytest.skip(f"Could not load model {model_name}: {e}")
+        skip_if_offline(e)
 
 
 def test_activations_clone(device):
@@ -307,9 +315,7 @@ def test_argmax_round_trip(device):
 
         except Exception as e:
             # If the model can't be loaded (e.g., no internet), skip the test
-            import pytest
-
-            pytest.skip(f"Could not load model {model_name}: {e}")
+            skip_if_offline(e)
 
     # Test with perturbation
     test_text = "Hello world"
@@ -349,6 +355,4 @@ def test_argmax_round_trip(device):
         ), "Restoring original embeddings should give exact match"
 
     except Exception as e:
-        import pytest
-
-        pytest.skip(f"Could not complete perturbation test: {e}")
+        skip_if_offline(e)
