@@ -8,6 +8,7 @@ to work with various transformer architectures.
 
 from typing import Optional, Tuple
 
+import numpy as np
 import torch
 from einops import einsum, rearrange, repeat
 from transformers import AutoModelForCausalLM
@@ -90,6 +91,13 @@ def compute_loss(model_outputs, target_ids, prompt_length, tokenizer, device):
     return loss
 
 
+def get_device():
+    """
+    Get the device to use for computation.
+    """
+    return torch.device("cuda" if torch.cuda.is_available() else "cpu")
+
+
 class OptimizablePromptEmbeddings(torch.nn.Module):
     """
     A class for storing and optimizing prompt embeddings and activations.
@@ -103,6 +111,7 @@ class OptimizablePromptEmbeddings(torch.nn.Module):
         self,
         hidden_size: int,
         num_layers: int,
+        model_name: str = "meta-llama/Llama-3.2-1B",
         num_tokens: Optional[int] = None,
         device: Optional[torch.device] = None,
         dtype: torch.dtype = torch.float32,
@@ -121,12 +130,21 @@ class OptimizablePromptEmbeddings(torch.nn.Module):
         self.hidden_size = hidden_size
         self.num_layers = num_layers
         self.num_tokens = num_tokens
-        self.device = device if device is not None else torch.device("cpu")
+        self.device = device if device is not None else get_device()
+        self.model_name = model_name
         self.dtype = dtype
 
         # Initialize activations if num_tokens is provided
         if num_tokens is not None:
             self._initialize_activations()
+
+        # Initialize tokenizer and model
+        self.tokenizer = AutoTokenizer.from_pretrained(model_name)
+        self.model = AutoModelForCausalLM.from_pretrained(
+            model_name, torch_dtype=self.dtype, device_map=device
+        )
+        self.model.eval()
+        self.model.to(self.device)
 
     def _initialize_activations(self):
         """Initialize the activation tensors with random values."""
@@ -155,7 +173,7 @@ class OptimizablePromptEmbeddings(torch.nn.Module):
     def from_text(
         cls,
         text: str,
-        model_name: str = "meta-llama/Llama-3.2-1B",
+        model_name: str,
         device: Optional[torch.device] = None,
         dtype: torch.dtype = torch.float32,
         use_cache: bool = True,
@@ -174,17 +192,16 @@ class OptimizablePromptEmbeddings(torch.nn.Module):
             An OptimizablePromptEmbeddings object initialized with the
             activations from the text prompt
         """
-        if device is None:
-            device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+        actual_device = device if device is not None else get_device()
 
         # Load the model and tokenizer
         tokenizer = AutoTokenizer.from_pretrained(model_name)
         model = AutoModelForCausalLM.from_pretrained(
-            model_name, torch_dtype=dtype, device_map=device
+            model_name, torch_dtype=dtype, device_map=actual_device
         )
 
         # Tokenize the text
-        inputs = tokenizer(text, return_tensors="pt").to(device)
+        inputs = tokenizer(text, return_tensors="pt").to(actual_device)
         input_ids = inputs["input_ids"]
         num_tokens = input_ids.shape[1]
 
@@ -197,7 +214,7 @@ class OptimizablePromptEmbeddings(torch.nn.Module):
             hidden_size=hidden_size,
             num_layers=num_layers,
             num_tokens=num_tokens,
-            device=device,
+            device=actual_device,
             dtype=dtype,
         )
 
@@ -365,18 +382,16 @@ class OptimizablePromptEmbeddings(torch.nn.Module):
 
     def forward(
         self,
-        model: torch.nn.Module,
         extra_input_ids: Optional[torch.Tensor] = None,
         attention_mask: Optional[torch.Tensor] = None,
     ) -> torch.Tensor:
         """
-        Use the optimizable activations with a model to generate a prediction.
+        Use the optimizable activations with the associated model to generate a prediction.
 
         This method injects the stored activations into the model's forward pass
         and returns the model's output.
 
         Args:
-            model: The model to use for prediction
             extra_input_ids: Optional input IDs to append after the prompt
             attention_mask: Optional attention mask for the input IDs
 
@@ -387,7 +402,7 @@ class OptimizablePromptEmbeddings(torch.nn.Module):
         # as if they were real embeddings, and then generate a continuation from that.
 
         # Get model layers (model-specific logic)
-        layers = self._get_model_layers(model)
+        layers = self._get_model_layers(self.model)
 
         # Register hooks on each layer
         hooks = []
@@ -403,7 +418,7 @@ class OptimizablePromptEmbeddings(torch.nn.Module):
             )
 
             # Run the model forward pass
-            outputs = model(
+            outputs = self.model(
                 input_ids=full_input_ids,
                 attention_mask=full_attention_mask,
                 output_hidden_states=True,
@@ -455,6 +470,7 @@ class OptimizablePromptEmbeddings(torch.nn.Module):
 
         return full_input_ids, full_attention_mask
 
+    # TODO: fix this
     def clone(self) -> "OptimizablePromptEmbeddings":
         """Create a deep copy of this OptimizablePromptEmbeddings object."""
         new_obj = OptimizablePromptEmbeddings(
@@ -463,6 +479,7 @@ class OptimizablePromptEmbeddings(torch.nn.Module):
             num_tokens=self.num_tokens,
             device=self.device,
             dtype=self.dtype,
+            model_name=self.model_name,
         )
 
         # Copy the activations
@@ -472,11 +489,53 @@ class OptimizablePromptEmbeddings(torch.nn.Module):
 
         return new_obj
 
-    def argmax_decode(
-        self,
-        model_name: str = "meta-llama/Llama-3.2-1B",
-        device: Optional[torch.device] = None,
-    ) -> str:
+    def argmax_decode(self) -> str:
+        """
+        Decode the activations back into text by finding the closest tokens in embedding space.
+        """
+        lm_logits = self.model.lm_head(self.get_embeddings_no_grad()[-1])
+        argmax_tokens = torch.argmax(lm_logits, dim=-1)
+        return self.tokenizer.decode(argmax_tokens, skip_special_tokens=True)
+
+    def get_embeddings(self) -> torch.Tensor:
+        """
+        Get the embeddings for any supported architecture of model.
+        """
+        # Get the embedding layer based on model architecture
+        if hasattr(self.model, "model") and hasattr(self.model.model, "embed_tokens"):
+            # Llama-style models
+            embed_layer = self.model.model.embed_tokens
+        elif (
+            hasattr(self.model, "model")
+            and hasattr(self.model.model, "decoder")
+            and hasattr(self.model.model.decoder, "embed_tokens")
+        ):
+            # OPT-style models
+            embed_layer = self.model.model.decoder.embed_tokens
+        elif hasattr(self.model, "transformer") and hasattr(
+            self.model.transformer, "wte"
+        ):
+            # GPT2-style models
+            embed_layer = self.model.transformer.wte
+        elif hasattr(self.model, "get_input_embeddings"):
+            # Generic fallback
+            embed_layer = self.model.get_input_embeddings()
+        else:
+            raise ValueError(
+                f"Cannot find embedding layer for model type: {type(self.model)}"
+            )
+        return embed_layer.weight
+
+    def get_embeddings_no_grad(self) -> torch.Tensor:
+        """same as get_embeddings, but detached"""
+        return torch.tensor(self.get_embeddings().detach().numpy())
+
+    def get_activations_no_grad(self) -> torch.Tensor:
+        """same as get_activations, but detached"""
+        return torch.tensor(self.activations[0].detach().numpy())
+
+    # TODO remove
+    def argmax_decode_old(self) -> str:
         """
         Decode the activations back into text by finding the closest tokens in embedding space.
 
@@ -484,81 +543,48 @@ class OptimizablePromptEmbeddings(torch.nn.Module):
         activations using cosine similarity. This gives direct feedback about what
         tokens the optimized embeddings represent without going through the full model.
 
-        Args:
-            model_name: The name of the model to use for decoding
-            device: The device to use for computation
-
         Returns:
             The decoded text string
         """
-        if device is None:
-            device = self.device
+        token_embeddings = self.get_embeddings_no_grad()
 
-        # Load the model and tokenizer
-        tokenizer = AutoTokenizer.from_pretrained(model_name)
-        model = AutoModelForCausalLM.from_pretrained(
-            model_name, torch_dtype=self.dtype, device_map=device
+        # Get the learned embeddings (first element in activations)
+        # Shape: [num_tokens, hidden_size]
+        learned_embeddings = self.get_activations_no_grad()
+
+        # Normalize token embeddings and learned embeddings for cosine similarity
+        # Shape: [vocab_size, hidden_size]
+        norm_token_embeddings = torch.nn.functional.normalize(
+            token_embeddings, p=2, dim=-1
         )
-        model.eval()
+        # Shape: [num_tokens, hidden_size]
+        norm_learned_embeddings = torch.nn.functional.normalize(
+            learned_embeddings, p=2, dim=-1
+        )
 
-        with torch.no_grad():
-            # Get the embedding layer based on model architecture
-            if hasattr(model, "model") and hasattr(model.model, "embed_tokens"):
-                # Llama-style models
-                embed_layer = model.model.embed_tokens
-            elif (
-                hasattr(model, "model")
-                and hasattr(model.model, "decoder")
-                and hasattr(model.model.decoder, "embed_tokens")
-            ):
-                # OPT-style models
-                embed_layer = model.model.decoder.embed_tokens
-            elif hasattr(model, "transformer") and hasattr(model.transformer, "wte"):
-                # GPT2-style models
-                embed_layer = model.transformer.wte
-            elif hasattr(model, "get_input_embeddings"):
-                # Generic fallback
-                embed_layer = model.get_input_embeddings()
-            else:
-                raise ValueError(
-                    f"Cannot find embedding layer for model type: {type(model)}"
-                )
+        # TODO remove
+        print(f"\nnorm_token_embeddings.shape: {norm_token_embeddings.shape}")
+        print(f"\nnorm_learned_embeddings.shape: {norm_learned_embeddings.shape}")
 
-            # Get all token embeddings from the model
-            token_embeddings = embed_layer.weight  # Shape: [vocab_size, hidden_size]
+        # Compute cosine similarity between each activation and all embeddings
+        similarities = einsum(
+            norm_learned_embeddings,
+            norm_token_embeddings,
+            "num_tokens hidden, vocab_size hidden -> num_tokens vocab_size",
+        )
 
-            # Get the learned embeddings (first element in activations)
-            learned_embeddings = self.activations[0]  # Shape: [num_tokens, hidden_size]
+        # Find the token with highest similarity for each position
+        closest_token_ids = torch.argmax(similarities, dim=-1)
 
-            # Normalize token embeddings and learned embeddings for cosine similarity
-            # Shape: [vocab_size, hidden_size]
-            norm_token_embeddings = torch.nn.functional.normalize(
-                token_embeddings, p=2, dim=-1
-            )
-            # Shape: [num_tokens, hidden_size]
-            norm_learned_embeddings = torch.nn.functional.normalize(
-                learned_embeddings, p=2, dim=-1
-            )
-
-            # Compute cosine similarity between each activation and all embeddings
-            similarities = einsum(
-                norm_learned_embeddings,
-                norm_token_embeddings,
-                "num_tokens hidden, vocab_size hidden -> num_tokens vocab_size",
-            )
-
-            # Find the token with highest similarity for each position
-            closest_token_ids = torch.argmax(similarities, dim=-1)
-
-            # Decode the tokens back to text
-            decoded_text = tokenizer.decode(closest_token_ids, skip_special_tokens=True)
+        # Decode the tokens back to text
+        decoded_text = self.tokenizer.decode(
+            closest_token_ids, skip_special_tokens=True
+        )
 
         return decoded_text
 
     def to_text(
         self,
-        model_name: str = "meta-llama/Llama-3.2-1B",
-        device: Optional[torch.device] = None,
         optimization_steps: int = 100,
         learning_rate: float = 0.01,
     ) -> str:
@@ -569,8 +595,6 @@ class OptimizablePromptEmbeddings(torch.nn.Module):
         activations similar to the optimized ones.
 
         Args:
-            model_name: The name of the model to use
-            device: The device to use for computation
             optimization_steps: Number of optimization steps
             learning_rate: Learning rate for optimization
 
@@ -582,15 +606,13 @@ class OptimizablePromptEmbeddings(torch.nn.Module):
         # to find a text prompt that produces activations close to our optimized ones
         #
         # for now, use the argmax decoder as a baseline
-        return self.argmax_decode(model_name=model_name, device=device)
+        return self.argmax_decode()
 
     def optimize(
         self,
-        model: torch.nn.Module,
         target_text: str,
         learning_rate: float = 0.01,
         num_steps: int = 100,
-        device: Optional[torch.device] = None,
         verbose: bool = True,
     ) -> "OptimizablePromptEmbeddings":
         """
@@ -601,26 +623,22 @@ class OptimizablePromptEmbeddings(torch.nn.Module):
         with the provided model.
 
         Args:
-            model: The model to use for optimization
             target_text: The target text to optimize towards
             learning_rate: Learning rate for optimization
             num_steps: Number of optimization steps
-            device: The device to use for computation
             verbose: Whether to print progress information
 
         Returns:
             Self, with optimized activations
         """
-        if device is None:
-            device = self.device
 
         # Ensure model is in evaluation mode
-        model.eval()
-        model.to(device)
+        self.model.eval()
 
         # Tokenize the target text
-        tokenizer = AutoTokenizer.from_pretrained(model.config._name_or_path)
-        target_ids = tokenizer(target_text, return_tensors="pt").input_ids.to(device)
+        target_ids = self.tokenizer(target_text, return_tensors="pt").input_ids.to(
+            self.device
+        )
 
         # Create optimizer
         optimizer = torch.optim.Adam(self.activations, lr=learning_rate)
@@ -632,7 +650,7 @@ class OptimizablePromptEmbeddings(torch.nn.Module):
             # Forward pass through the model using our activations
             # This is a simplified implementation; in practice, you would need to
             # modify the model's forward pass to accept custom activations
-            outputs = self._forward_with_activations(model, target_ids[:, :-1])
+            outputs = self._forward_with_activations(target_ids[:, :-1])
             logits = outputs.logits
 
             # Calculate loss (cross-entropy between logits and target tokens)
@@ -651,23 +669,20 @@ class OptimizablePromptEmbeddings(torch.nn.Module):
 
         return self
 
-    def _forward_with_activations(
-        self, model: torch.nn.Module, input_ids: torch.Tensor
-    ) -> torch.Tensor:
+    def _forward_with_activations(self, input_ids: torch.Tensor) -> torch.Tensor:
         """
         Run a forward pass through the model using our custom activations.
 
         This is a wrapper around the forward method for backward compatibility.
 
         Args:
-            model: The model to use
             input_ids: Input token IDs
 
         Returns:
             The model's output
         """
         # Simply delegate to the forward method
-        return self.forward(model, extra_input_ids=input_ids)
+        return self.forward(extra_input_ids=input_ids)
 
     def save(self, path: str):
         """

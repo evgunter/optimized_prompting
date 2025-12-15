@@ -22,7 +22,6 @@ from optimized_prompting.demo import (
     compare_activations,
     simulate_dummy_optimization,
     save_loss_plot,
-    argmax_decode_activations,
 )
 
 # set to True to not require tests which load models to pass
@@ -34,12 +33,6 @@ def skip_if_offline(e):
         pytest.skip(f"Test failed, possibly because of no internet: {e}")
     else:
         raise e
-
-
-@pytest.fixture
-def device():
-    """Provide torch device for tests."""
-    return torch.device("cpu")
 
 
 @pytest.fixture
@@ -83,11 +76,11 @@ def test_create_argument_parser():
     assert args.num_steps == 20
 
 
-def test_save_and_load_activations(device, temp_dir):
+def test_save_and_load_activations(temp_dir):
     """Test saving activations to file."""
     # Create dummy activations
     activations = OptimizablePromptEmbeddings(
-        hidden_size=64, num_layers=2, num_tokens=10, device=device
+        hidden_size=16, num_layers=2, num_tokens=10, device=torch.device("cpu")
     )
 
     # Save activations
@@ -98,17 +91,15 @@ def test_save_and_load_activations(device, temp_dir):
     assert save_path == os.path.join(temp_dir, "demo_activations.pt")
 
     # Verify we can load the saved activations
-    loaded_activations = OptimizablePromptEmbeddings.load(save_path, device=device)
+    loaded_activations = OptimizablePromptEmbeddings.load(save_path)
     assert len(loaded_activations.activations) == len(activations.activations)
     assert loaded_activations.activations[0].shape == activations.activations[0].shape
 
 
-def test_compare_activations(device, capsys):
+def test_compare_activations(capsys):
     """Test comparing original and optimized activations."""
     # Create two sets of activations
-    original = OptimizablePromptEmbeddings(
-        hidden_size=64, num_layers=2, num_tokens=10, device=device
-    )
+    original = OptimizablePromptEmbeddings(hidden_size=64, num_layers=2, num_tokens=10)
     optimized = original.clone()
 
     # Add some noise to optimized activations
@@ -134,11 +125,11 @@ def test_compare_activations(device, capsys):
             assert diff_value > 0.0
 
 
-def test_simulate_dummy_optimization(device):
+def test_simulate_dummy_optimization():
     """Test dummy optimization simulation."""
     # Create activations
     activations = OptimizablePromptEmbeddings(
-        hidden_size=64, num_layers=2, num_tokens=10, device=device
+        hidden_size=64, num_layers=2, num_tokens=10, device=torch.device("cpu")
     )
 
     # Store original values
@@ -187,41 +178,9 @@ def test_save_loss_plot_with_matplotlib(temp_dir):
         pytest.skip("matplotlib not available")
 
 
-def test_argmax_decode_activations_core_function(device):
-    """Test core argmax decoding function logic."""
-    hidden_size = 768  # matching facebook/opt-125m
-    activations = OptimizablePromptEmbeddings(
-        hidden_size=hidden_size, num_layers=2, num_tokens=10, device=device
-    )
-
-    # Test the core function directly
-    # Note: This will fail with a dummy model name, so we use a real model name
-    # In a real test environment, you might want to mock the model loading
-    model_name = "facebook/opt-125m"  # Small public model
-
-    try:
-        # This tests that the function is callable and returns a string
-        result = argmax_decode_activations(activations, model_name, device)
-        assert isinstance(
-            result, str
-        ), "argmax_decode_activations should return a string"
-
-        # Test that it's equivalent to calling the method directly on activations
-        direct_result = activations.argmax_decode(model_name=model_name, device=device)
-        assert (
-            result == direct_result
-        ), "Core function should be equivalent to direct method call"
-
-    except Exception as e:
-        # If the model can't be loaded (e.g., no internet, not available), skip the test
-        skip_if_offline(e)
-
-
-def test_activations_clone(device):
+def test_activations_clone():
     """Test that cloning activations creates independent copies."""
-    original = OptimizablePromptEmbeddings(
-        hidden_size=64, num_layers=2, num_tokens=10, device=device
-    )
+    original = OptimizablePromptEmbeddings(hidden_size=64, num_layers=2, num_tokens=10)
 
     # Clone the activations
     cloned = original.clone()
@@ -237,17 +196,14 @@ def test_activations_clone(device):
         assert torch.allclose(clone_act - orig_act, torch.ones_like(orig_act))
 
 
-def test_activation_shapes(device):
+def test_activation_shapes():
     """Test that activations have expected shapes."""
     hidden_size = 128
     num_layers = 4
     num_tokens = 20
 
     activations = OptimizablePromptEmbeddings(
-        hidden_size=hidden_size,
-        num_layers=num_layers,
-        num_tokens=num_tokens,
-        device=device,
+        hidden_size=hidden_size, num_layers=num_layers, num_tokens=num_tokens
     )
 
     # check number of layers.
@@ -262,7 +218,7 @@ def test_activation_shapes(device):
         ), f"Layer {i} has unexpected shape: {activation.shape} != {expected_shape}"
 
 
-def test_device_placement():
+def test_device_placement_cpu():
     """Test that activations are placed on correct device."""
     # Test CPU device
     cpu_activations = OptimizablePromptEmbeddings(
@@ -272,6 +228,9 @@ def test_device_placement():
     for activation in cpu_activations.activations:
         assert activation.device.type == "cpu"
 
+
+def test_device_placement_cuda():
+    """Test that activations are placed on correct device."""
     # Test CUDA device if available
     if torch.cuda.is_available():
         cuda_device = torch.device("cuda")
@@ -281,9 +240,11 @@ def test_device_placement():
 
         for activation in cuda_activations.activations:
             assert activation.device.type == "cuda"
+    else:
+        pytest.skip("CUDA not available")
 
 
-def test_argmax_round_trip(device):
+def test_argmax_round_trip():
     """Test that argmax decoding correctly reconstructs text from embeddings."""
     # Test texts of varying lengths
     test_texts = [
@@ -299,12 +260,16 @@ def test_argmax_round_trip(device):
         try:
             # Create embeddings from text
             embeddings_obj = OptimizablePromptEmbeddings.from_text(
-                test_text, model_name=model_name, device=device, dtype=torch.float32
+                test_text, model_name=model_name, dtype=torch.float32
             )
 
             # Decode back to text using argmax
-            decoded_text = embeddings_obj.argmax_decode(
-                model_name=model_name, device=device
+            decoded_text_old = embeddings_obj.argmax_decode_old()
+            decoded_text = embeddings_obj.argmax_decode()
+
+            assert decoded_text == decoded_text_old, (
+                f"Argmax round trip failed for '{test_text}': "
+                f"got '{decoded_text}' instead of '{decoded_text_old}'"
             )
 
             # The decoded text should match the original
@@ -322,7 +287,10 @@ def test_argmax_round_trip(device):
     test_text = "Hello world"
     try:
         embeddings_obj = OptimizablePromptEmbeddings.from_text(
-            test_text, model_name=model_name, device=device, dtype=torch.float32
+            test_text,
+            model_name=model_name,
+            device=torch.device("cpu"),
+            dtype=torch.float32,
         )
 
         # Add small noise to embeddings
@@ -333,9 +301,7 @@ def test_argmax_round_trip(device):
             )
 
         # Decode perturbed embeddings
-        perturbed_decoded = embeddings_obj.argmax_decode(
-            model_name=model_name, device=device
-        )
+        perturbed_decoded = embeddings_obj.argmax_decode(model_name=model_name)
 
         # With small perturbation, we might get slightly different text
         # but it should still be similar (this is a weaker test)
@@ -348,7 +314,7 @@ def test_argmax_round_trip(device):
             embeddings_obj.activations[0].data = original_embeddings
 
         restored_decoded = embeddings_obj.argmax_decode(
-            model_name=model_name, device=device
+            model_name=model_name, device=torch.device("cpu")
         )
 
         assert (

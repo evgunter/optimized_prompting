@@ -173,8 +173,8 @@ def optimize_activations(
             generated_ids = model.generate(
                 inputs_embeds=outputs.hidden_states[-1],
                 max_new_tokens=50,
-                # do_sample=True,
-                do_sample=False,
+                do_sample=True,
+                # do_sample=False,
                 # top_p=0.9,
                 # temperature=0.0,  # deterministic for easier debugging
             )
@@ -216,13 +216,15 @@ def optimize_activations(
 
         # Get model's language modeling head to compute logits
         # Pass the hidden states through the language modeling head to get logits
-        lm_logits = model.lm_head(outputs.hidden_states[-1])  # [batch_size, seq_len, vocab_size]
-        
+        lm_logits = model.lm_head(
+            outputs.hidden_states[-1]
+        )  # [batch_size, seq_len, vocab_size]
+
         # Use the logits from the last token position for loss calculation
         # Compare against the target token (first token of target_tokens)
         loss = torch.nn.CrossEntropyLoss()(
-            lm_logits[:, -1, :],  # logits for last position: [batch_size, vocab_size] 
-            target_tokens[:, 0]   # first target token: [batch_size]
+            lm_logits[:, -1, :],  # logits for last position: [batch_size, vocab_size]
+            target_tokens[:, 0],  # first target token: [batch_size]
         )
 
         # Backward pass and optimization step
@@ -318,20 +320,6 @@ def compare_activations(original_activations, optimized_activations):
             )
         )
         print(f"Layer {i} mean absolute difference: {diff.item():.6f}")
-
-
-def argmax_decode_activations(activations, model_name, device):
-    """Core function to perform argmax decoding from activations.
-
-    Args:
-        activations: OptimizablePromptEmbeddings to decode
-        model_name: Name of the model to use for decoding
-        device: Device to run decoding on
-
-    Returns:
-        str: The decoded text
-    """
-    return activations.argmax_decode(model_name=model_name, device=device)
 
 
 def create_argument_parser():
@@ -474,9 +462,7 @@ def main():
 
     # Demonstrate argmax decoding (only for real models)
     if args.use_real_model:
-        optimized_decoded = argmax_decode_activations(
-            optimized_activations, model_name, device
-        )
+        optimized_decoded = optimized_activations.argmax_decode()
     else:
         optimized_decoded = None
 
