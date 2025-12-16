@@ -216,14 +216,20 @@ class OptimizablePromptEmbeddings(torch.nn.Module):
         hidden_size = model.config.hidden_size
         num_layers = model.config.num_hidden_layers
 
-        # Create the activations object
+        # Create the activations object (don't load model since we already have it)
         activations_obj = cls(
             hidden_size=hidden_size,
             num_layers=num_layers,
+            model_name=model_name,
             num_tokens=num_tokens,
             device=actual_device,
             dtype=dtype,
+            load_model=False,
         )
+
+        # Set the model and tokenizer we already loaded
+        activations_obj.model = model
+        activations_obj.tokenizer = tokenizer
 
         # Run the model and extract activations
         with torch.no_grad():
