@@ -12,7 +12,7 @@ import pytest
 import torch
 from optimized_prompting import OptimizablePromptEmbeddings, PromptOptimizationConfig
 from optimized_prompting.demo import (
-    USE_MATPLOTLIB,
+    USE_PLOTLY,
     create_argument_parser,
     save_and_load_activations,
     compare_activations,
@@ -152,33 +152,33 @@ def test_simulate_dummy_optimization():
         ), f"Layer {i} was modified too much"  # Should be small changes
 
 
-def test_save_loss_plot_without_matplotlib(temp_dir, capsys):
-    """Test loss plot saving when matplotlib is not available."""
+def test_save_loss_plot_without_plotly(temp_dir, capsys):
+    """Test loss plot saving when plotly is not available."""
     losses = [10.0, 8.5, 7.2, 6.1, 5.5, 5.2, 5.0, 4.9, 4.8, 4.7]
 
-    # set USE_MATPLOTLIB to False for this test only
-    with patch("optimized_prompting.demo.USE_MATPLOTLIB", False):
+    # set USE_PLOTLY to False for this test only
+    with patch("optimized_prompting.demo.USE_PLOTLY", False):
         save_loss_plot(losses, "Test Target", temp_dir)
 
         captured = capsys.readouterr()
-        assert "Matplotlib not available" in captured.out
+        assert "Plotly not available" in captured.out
 
 
-def test_save_loss_plot_with_matplotlib(temp_dir):
-    """Test loss plot saving when matplotlib is available."""
+def test_save_loss_plot_with_plotly(temp_dir):
+    """Test loss plot saving when plotly is available."""
     losses = [10.0, 8.5, 7.2, 6.1, 5.5, 5.2, 5.0, 4.9, 4.8, 4.7]
 
-    if USE_MATPLOTLIB:
+    if USE_PLOTLY:
 
-        # matplotlib is available, test normal operation
+        # plotly is available, test normal operation
         save_loss_plot(losses, "Test Target", temp_dir)
 
-        # Check that plot file was created
-        plot_path = os.path.join(temp_dir, "optimization_loss.png")
+        # Check that plot file was created (now .html instead of .png)
+        plot_path = os.path.join(temp_dir, "optimization_loss.html")
         assert os.path.exists(plot_path)
     else:
-        # Skip this test if matplotlib is not installed
-        pytest.skip("matplotlib not available")
+        # Skip this test if plotly is not installed
+        pytest.skip("plotly not available")
 
 
 def test_activations_clone():

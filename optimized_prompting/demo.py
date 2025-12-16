@@ -11,11 +11,11 @@ import os
 import sys
 
 try:
-    import matplotlib.pyplot as plt
+    import plotly.graph_objects as go
 
-    USE_MATPLOTLIB = True
+    USE_PLOTLY = True
 except ImportError:
-    USE_MATPLOTLIB = False
+    USE_PLOTLY = False
 
 
 import torch
@@ -243,19 +243,25 @@ def optimize_activations(
 
 def save_loss_plot(losses, target_text, cache_dir):
     """Save a plot of the optimization loss curve."""
-    if USE_MATPLOTLIB:
-        plt.figure(figsize=(10, 5))
-        plt.plot(losses)
-        plt.title(f"Loss during optimization for '{target_text}'")
-        plt.xlabel("Step")
-        plt.ylabel("Loss")
-        plt.grid(True)
-        loss_plot_path = os.path.join(cache_dir, "optimization_loss.png")
-        plt.savefig(loss_plot_path)
-        plt.close()
+    if USE_PLOTLY:
+        fig = go.Figure()
+        fig.add_trace(go.Scatter(
+            y=losses,
+            mode='lines',
+            name='Loss'
+        ))
+        fig.update_layout(
+            title=f"Loss during optimization for '{target_text}'",
+            xaxis_title="Step",
+            yaxis_title="Loss",
+            width=1000,
+            height=500,
+        )
+        loss_plot_path = os.path.join(cache_dir, "optimization_loss.html")
+        fig.write_html(loss_plot_path)
         print(f"\nLoss curve saved to {loss_plot_path}")
     else:
-        print("\nMatplotlib not available. Skipping loss curve visualization.")
+        print("\nPlotly not available. Skipping loss curve visualization.")
 
 
 def generate_and_evaluate_text(
