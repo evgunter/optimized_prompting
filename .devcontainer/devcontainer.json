@@ -1,0 +1,10 @@
+{
+    "name": "optimized_prompting",
+    "build": {
+        "dockerfile": "Dockerfile",
+        "context": "."
+    },
+    "workspaceFolder": "/workspace",
+    "remoteUser": "root"
+}
+
