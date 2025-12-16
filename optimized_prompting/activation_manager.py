@@ -9,6 +9,7 @@ from enum import Enum
 from typing import Optional, List
 import torch
 import torch.nn as nn
+from pydantic import BaseModel, ConfigDict
 
 from .exceptions import ActivationError, UninitializedError
 
@@ -18,6 +19,19 @@ class ActivationState(Enum):
     UNINITIALIZED = "uninitialized"
     INITIALIZED = "initialized"
     OPTIMIZED = "optimized"
+
+
+class ActivationManagerConfig(BaseModel):
+    """Serializable configuration for ActivationManager."""
+
+    model_config = ConfigDict(arbitrary_types_allowed=True)
+
+    hidden_size: int
+    num_layers: int
+    num_tokens: Optional[int] = None
+    state: str
+    device: str
+    dtype: str
 
 
 class ActivationManager:
@@ -161,7 +175,7 @@ class ActivationManager:
 
         Raises:
             UninitializedError: If activations are not initialized.
-            IndexError: If layer index is out of range.
+            ActivationError: If layer index is out of range.
         """
         if self.state == ActivationState.UNINITIALIZED:
             raise UninitializedError(
@@ -171,7 +185,7 @@ class ActivationManager:
         # Add 1 to layer_idx because activations[0] is embeddings
         activation_idx = layer_idx + 1
         if activation_idx >= len(self.activations):
-            raise IndexError(
+            raise ActivationError(
                 f"Layer index {layer_idx} out of range. "
                 f"Model has {self.num_layers} layers."
             )
@@ -226,64 +240,67 @@ class ActivationManager:
 
         return new_manager
 
-    def to_dict(self) -> dict:
+    def serialize(self) -> dict:
         """
-        Convert activation manager state to dictionary.
+        Serialize activation manager to a dictionary.
 
         Returns:
-            Dictionary containing the manager's state.
+            Dictionary containing the manager's state and activations.
         """
-        state_dict = {
-            "hidden_size": self.hidden_size,
-            "num_layers": self.num_layers,
-            "num_tokens": self.num_tokens,
-            "state": self.state.value,
-            "device": str(self.device),
-            "dtype": str(self.dtype),
-        }
+        config = ActivationManagerConfig(
+            hidden_size=self.hidden_size,
+            num_layers=self.num_layers,
+            num_tokens=self.num_tokens,
+            state=self.state.value,
+            device=str(self.device),
+            dtype=str(self.dtype),
+        )
+
+        result = config.model_dump()
 
         if self.state != ActivationState.UNINITIALIZED:
-            state_dict["activations"] = [
+            result["activations"] = [
                 activation.detach().cpu()
                 for activation in self.activations
             ]
 
-        return state_dict
+        return result
 
     @classmethod
-    def from_dict(cls, state_dict: dict) -> "ActivationManager":
+    def deserialize(cls, data: dict) -> "ActivationManager":
         """
-        Create activation manager from dictionary.
+        Deserialize activation manager from a dictionary.
 
         Args:
-            state_dict: Dictionary containing manager state.
+            data: Dictionary containing manager state and activations.
 
         Returns:
             ActivationManager instance.
         """
+        # Validate config structure
+        config = ActivationManagerConfig.model_validate(data)
+
         # Parse device and dtype
-        device = torch.device(state_dict["device"])
-        dtype_str = state_dict["dtype"]
-        if "float16" in dtype_str:
-            dtype = torch.float16
-        elif "float32" in dtype_str:
-            dtype = torch.float32
-        elif "float64" in dtype_str:
-            dtype = torch.float64
-        else:
-            dtype = torch.float32
+        device = torch.device(config.device)
+        dtype_map = {
+            "torch.float16": torch.float16,
+            "torch.float32": torch.float32,
+            "torch.float64": torch.float64,
+            "torch.bfloat16": torch.bfloat16,
+        }
+        dtype = dtype_map.get(config.dtype, torch.float32)
 
         manager = cls(
-            hidden_size=state_dict["hidden_size"],
-            num_layers=state_dict["num_layers"],
+            hidden_size=config.hidden_size,
+            num_layers=config.num_layers,
             device=device,
             dtype=dtype,
         )
 
         # Restore state
-        state = ActivationState(state_dict["state"])
+        state = ActivationState(config.state)
         if state != ActivationState.UNINITIALIZED:
-            manager.initialize_from_tensors(state_dict["activations"])
+            manager.initialize_from_tensors(data["activations"])
             manager.state = state
 
         return manager

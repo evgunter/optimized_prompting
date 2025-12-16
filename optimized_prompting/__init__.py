@@ -1,10 +1,6 @@
-# Import compute_loss from old module (still needed)
-from .prompt_activations import compute_loss
+"""Optimized prompting library for gradient-based prompt optimization."""
 
-# Import refactored OptimizablePromptEmbeddings from new module
 from .prompt_embeddings import OptimizablePromptEmbeddings
-
-# Import new refactored components
 from .activation_manager import ActivationManager, ActivationState
 from .config import PromptOptimizationConfig
 from .exceptions import (
@@ -29,13 +25,10 @@ from .model_adapters import (
     detect_model_type,
 )
 from .prompt_optimizer import PromptOptimizer
-from .text_decoder import TextDecoder
+from .text_decoder import TextDecoder, ArgmaxDecoder, CosineSimilarityDecoder
 
 __all__ = [
-    # Legacy exports for backward compatibility
     "OptimizablePromptEmbeddings",
-    "compute_loss",
-    # New refactored components
     "ActivationManager",
     "ActivationState",
     "PromptOptimizationConfig",
@@ -43,9 +36,10 @@ __all__ = [
     "ModelAdapter",
     "PromptOptimizer",
     "TextDecoder",
+    "ArgmaxDecoder",
+    "CosineSimilarityDecoder",
     "create_model_adapter",
     "detect_model_type",
-    # Exceptions
     "OptimizedPromptingError",
     "InitializationError",
     "ActivationError",

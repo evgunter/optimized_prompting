@@ -19,7 +19,7 @@ except ImportError:
 
 
 import torch
-from optimized_prompting import OptimizablePromptEmbeddings, compute_loss
+from optimized_prompting import OptimizablePromptEmbeddings
 
 # Global cache directory for storing model outputs and activations
 CACHE_DIR = ".model-cache"
