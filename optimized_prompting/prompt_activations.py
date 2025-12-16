@@ -201,39 +201,37 @@ class OptimizablePromptEmbeddings(torch.nn.Module):
         """
         actual_device = device if device is not None else get_device()
 
-        # Load the model and tokenizer
-        tokenizer = AutoTokenizer.from_pretrained(model_name)
-        model = AutoModelForCausalLM.from_pretrained(
-            model_name, torch_dtype=dtype, device_map=actual_device
-        )
+        # Load config to get model dimensions (lightweight, doesn't load weights)
+        from transformers import AutoConfig
 
-        # Tokenize the text
-        inputs = tokenizer(text, return_tensors="pt").to(actual_device)
-        input_ids = inputs["input_ids"]
-        num_tokens = input_ids.shape[1]
+        config = AutoConfig.from_pretrained(model_name)
+        hidden_size = config.hidden_size
+        num_layers = config.num_hidden_layers
 
-        # Get model configuration
-        hidden_size = model.config.hidden_size
-        num_layers = model.config.num_hidden_layers
-
-        # Create the activations object (don't load model since we already have it)
+        # Create the activations object without knowing num_tokens yet
+        # This will load the model and tokenizer
         activations_obj = cls(
             hidden_size=hidden_size,
             num_layers=num_layers,
             model_name=model_name,
-            num_tokens=num_tokens,
+            num_tokens=None,  # Will be set after tokenization
             device=actual_device,
             dtype=dtype,
-            load_model=False,
+            load_model=True,
         )
 
-        # Set the model and tokenizer we already loaded
-        activations_obj.model = model
-        activations_obj.tokenizer = tokenizer
+        # Now tokenize the text using the loaded tokenizer
+        inputs = activations_obj.tokenizer(text, return_tensors="pt").to(actual_device)
+        input_ids = inputs["input_ids"]
+        num_tokens = input_ids.shape[1]
+
+        # Set num_tokens and initialize activations
+        activations_obj.num_tokens = num_tokens
+        activations_obj._initialize_activations()
 
         # Run the model and extract activations
         with torch.no_grad():
-            outputs = model(
+            outputs = activations_obj.model(
                 input_ids=input_ids,
                 output_hidden_states=True,
                 use_cache=use_cache,
