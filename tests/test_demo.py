@@ -7,10 +7,6 @@ import os
 import tempfile
 import shutil
 from unittest.mock import patch
-import sys
-
-# TODO: what's up with this?
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import pytest
 import torch
