@@ -88,20 +88,16 @@ def create_activations_and_model(args, device, prompt_text):
         # Use dummy model for demonstration purposes
         print("Creating a small random instance for demonstration purposes...")
         activations = OptimizablePromptEmbeddings(
-            hidden_size=128, num_layers=4, num_tokens=20, device=device
+            hidden_size=128, num_layers=4, num_tokens=20, device=device, load_model=False
         )
         print(
             f"Successfully created dummy activations with shape: {activations.activations[0].shape}"
         )
 
-        # For dummy model, we need to create dummy model and tokenizer objects
-        from transformers import AutoModelForCausalLM
-        from transformers import AutoTokenizer
-
-        model_name = "facebook/opt-125m"  # Use a small model as reference
-        print(f"Loading dummy model and tokenizer based on {model_name}...")
-        tokenizer = AutoTokenizer.from_pretrained(model_name)
-        model = AutoModelForCausalLM.from_pretrained(model_name, device_map=device)
+        # For dummy mode, we don't need to load any real model
+        model = None
+        tokenizer = None
+        model_name = "dummy"
         return activations, model, tokenizer, model_name
     else:
         # Neither --use-real-model nor --use-dummy was specified

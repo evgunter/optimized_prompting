@@ -115,6 +115,7 @@ class OptimizablePromptEmbeddings(torch.nn.Module):
         num_tokens: Optional[int] = None,
         device: Optional[torch.device] = None,
         dtype: torch.dtype = torch.float32,
+        load_model: bool = True,
     ):
         """
         Initialize an empty OptimizablePromptEmbeddings object.
@@ -125,6 +126,7 @@ class OptimizablePromptEmbeddings(torch.nn.Module):
             num_tokens: The number of tokens in the prompt (can be set later)
             device: The device to store the activations on
             dtype: The data type to use for the activations
+            load_model: Whether to load the model and tokenizer (set to False for dummy mode)
         """
         super().__init__()
         self.hidden_size = hidden_size
@@ -133,18 +135,23 @@ class OptimizablePromptEmbeddings(torch.nn.Module):
         self.device = device if device is not None else get_device()
         self.model_name = model_name
         self.dtype = dtype
+        self.load_model = load_model
 
         # Initialize activations if num_tokens is provided
         if num_tokens is not None:
             self._initialize_activations()
 
-        # Initialize tokenizer and model
-        self.tokenizer = AutoTokenizer.from_pretrained(model_name)
-        self.model = AutoModelForCausalLM.from_pretrained(
-            model_name, torch_dtype=self.dtype, device_map=device
-        )
-        self.model.eval()
-        self.model.to(self.device)
+        # Initialize tokenizer and model only if requested
+        if load_model:
+            self.tokenizer = AutoTokenizer.from_pretrained(model_name)
+            self.model = AutoModelForCausalLM.from_pretrained(
+                model_name, torch_dtype=self.dtype, device_map=device
+            )
+            self.model.eval()
+            self.model.to(self.device)
+        else:
+            self.tokenizer = None
+            self.model = None
 
     def _initialize_activations(self):
         """Initialize the activation tensors with random values."""
@@ -470,9 +477,18 @@ class OptimizablePromptEmbeddings(torch.nn.Module):
 
         return full_input_ids, full_attention_mask
 
-    # TODO: fix this
     def clone(self) -> "OptimizablePromptEmbeddings":
-        """Create a deep copy of this OptimizablePromptEmbeddings object."""
+        """Create a copy of this OptimizablePromptEmbeddings object.
+
+        The activations are deep copied, but the model and tokenizer are shared
+        between the original and cloned objects (shallow copy). This is intentional
+        since models are large and expensive to copy, and they are not modified
+        during optimization.
+
+        Returns:
+            A new OptimizablePromptEmbeddings object with cloned activations and
+            shared model/tokenizer references.
+        """
         new_obj = OptimizablePromptEmbeddings(
             hidden_size=self.hidden_size,
             num_layers=self.num_layers,
@@ -480,12 +496,15 @@ class OptimizablePromptEmbeddings(torch.nn.Module):
             device=self.device,
             dtype=self.dtype,
             model_name=self.model_name,
+            load_model=self.load_model,
         )
 
-        # Copy the activations
         new_obj.activations = torch.nn.ParameterList(
             [torch.nn.Parameter(activation.clone()) for activation in self.activations]
         )
+
+        new_obj.model = self.model
+        new_obj.tokenizer = self.tokenizer
 
         return new_obj
 
