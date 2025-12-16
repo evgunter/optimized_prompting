@@ -88,8 +88,9 @@ def create_activations_and_model(args, device, prompt_text):
         # Use dummy model for demonstration purposes
         print("Creating a small random instance for demonstration purposes...")
         activations = OptimizablePromptEmbeddings(
-            hidden_size=128, num_layers=4, num_tokens=20, device=device, load_model=False
+            hidden_size=128, num_layers=4, device=device, load_model=False
         )
+        activations.build_from_prompt(num_tokens=20)
         print(
             f"Successfully created dummy activations with shape: {activations.activations[0].shape}"
         )

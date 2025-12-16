@@ -112,7 +112,6 @@ class OptimizablePromptEmbeddings(torch.nn.Module):
         hidden_size: int,
         num_layers: int,
         model_name: str = "meta-llama/Llama-3.2-1B",
-        num_tokens: Optional[int] = None,
         device: Optional[torch.device] = None,
         dtype: torch.dtype = torch.float32,
         load_model: bool = True,
@@ -123,7 +122,6 @@ class OptimizablePromptEmbeddings(torch.nn.Module):
         Args:
             hidden_size: The hidden size of the model
             num_layers: The number of layers in the model
-            num_tokens: The number of tokens in the prompt (can be set later)
             device: The device to store the activations on
             dtype: The data type to use for the activations
             load_model: Whether to load the model and tokenizer (set to False for dummy mode)
@@ -131,15 +129,15 @@ class OptimizablePromptEmbeddings(torch.nn.Module):
         super().__init__()
         self.hidden_size = hidden_size
         self.num_layers = num_layers
-        self.num_tokens = num_tokens
         self.device = device if device is not None else get_device()
         self.model_name = model_name
         self.dtype = dtype
         self.load_model = load_model
 
-        # Initialize activations if num_tokens is provided
-        if num_tokens is not None:
-            self._initialize_activations()
+        # Activations are uninitialized until build_from_prompt is called
+        # You must call build_from_prompt(num_tokens) before using this object
+        self.num_tokens = "UNINITIALIZED"
+        self.activations = "UNINITIALIZED"
 
         # Initialize tokenizer and model only if requested
         if load_model:
@@ -152,6 +150,19 @@ class OptimizablePromptEmbeddings(torch.nn.Module):
         else:
             self.tokenizer = None
             self.model = None
+
+    def build_from_prompt(self, num_tokens: int):
+        """
+        Initialize the activations for a prompt with the given number of tokens.
+
+        This must be called before using the object if it was created without
+        providing num_tokens to __init__.
+
+        Args:
+            num_tokens: The number of tokens in the prompt
+        """
+        self.num_tokens = num_tokens
+        self._initialize_activations()
 
     def _initialize_activations(self):
         """Initialize the activation tensors with random values."""
@@ -214,7 +225,6 @@ class OptimizablePromptEmbeddings(torch.nn.Module):
             hidden_size=hidden_size,
             num_layers=num_layers,
             model_name=model_name,
-            num_tokens=None,  # Will be set after tokenization
             device=actual_device,
             dtype=dtype,
             load_model=True,
@@ -225,9 +235,8 @@ class OptimizablePromptEmbeddings(torch.nn.Module):
         input_ids = inputs["input_ids"]
         num_tokens = input_ids.shape[1]
 
-        # Set num_tokens and initialize activations
-        activations_obj.num_tokens = num_tokens
-        activations_obj._initialize_activations()
+        # Initialize activations with the determined number of tokens
+        activations_obj.build_from_prompt(num_tokens)
 
         # Run the model and extract activations
         with torch.no_grad():
@@ -496,16 +505,18 @@ class OptimizablePromptEmbeddings(torch.nn.Module):
         new_obj = OptimizablePromptEmbeddings(
             hidden_size=self.hidden_size,
             num_layers=self.num_layers,
-            num_tokens=self.num_tokens,
             device=self.device,
             dtype=self.dtype,
             model_name=self.model_name,
             load_model=self.load_model,
         )
 
-        new_obj.activations = torch.nn.ParameterList(
-            [torch.nn.Parameter(activation.clone()) for activation in self.activations]
-        )
+        # Copy the num_tokens and activations
+        if self.num_tokens != "UNINITIALIZED":
+            new_obj.num_tokens = self.num_tokens
+            new_obj.activations = torch.nn.ParameterList(
+                [torch.nn.Parameter(activation.clone()) for activation in self.activations]
+            )
 
         new_obj.model = self.model
         new_obj.tokenizer = self.tokenizer
@@ -741,11 +752,11 @@ class OptimizablePromptEmbeddings(torch.nn.Module):
         obj = cls(
             hidden_size=state_dict["hidden_size"],
             num_layers=state_dict["num_layers"],
-            num_tokens=state_dict["num_tokens"],
             device=device,
         )
 
-        # Load the activations
+        # Set num_tokens and load the activations
+        obj.num_tokens = state_dict["num_tokens"]
         obj.activations = torch.nn.ParameterList(
             [
                 torch.nn.Parameter(
