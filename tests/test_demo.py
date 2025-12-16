@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 import pytest
 import torch
-from optimized_prompting import OptimizablePromptEmbeddings
+from optimized_prompting import OptimizablePromptEmbeddings, PromptOptimizationConfig
 from optimized_prompting.demo import (
     USE_MATPLOTLIB,
     create_argument_parser,
@@ -29,6 +29,17 @@ def skip_if_offline(e):
         pytest.skip(f"Test failed, possibly because of no internet: {e}")
     else:
         raise e
+
+
+def create_dummy_activations(hidden_size=64, num_layers=2, num_tokens=10, device=None):
+    """Helper to create dummy activations with the new API."""
+    config = PromptOptimizationConfig.dummy_config(
+        hidden_size=hidden_size,
+        num_layers=num_layers,
+        num_tokens=num_tokens,
+        device=device or torch.device("cpu"),
+    )
+    return OptimizablePromptEmbeddings.from_config(config, initialize_random=True)
 
 
 @pytest.fixture
@@ -75,9 +86,7 @@ def test_create_argument_parser():
 def test_save_and_load_activations(temp_dir):
     """Test saving activations to file."""
     # Create dummy activations
-    activations = OptimizablePromptEmbeddings(
-        hidden_size=16, num_layers=2, num_tokens=10, device=torch.device("cpu")
-    )
+    activations = create_dummy_activations(hidden_size=16, num_layers=2, num_tokens=10)
 
     # Save activations
     save_path = save_and_load_activations(activations, temp_dir)
@@ -95,7 +104,7 @@ def test_save_and_load_activations(temp_dir):
 def test_compare_activations(capsys):
     """Test comparing original and optimized activations."""
     # Create two sets of activations
-    original = OptimizablePromptEmbeddings(hidden_size=64, num_layers=2, num_tokens=10)
+    original = create_dummy_activations(hidden_size=64, num_layers=2, num_tokens=10)
     optimized = original.clone()
 
     # Add some noise to optimized activations
@@ -124,9 +133,7 @@ def test_compare_activations(capsys):
 def test_simulate_dummy_optimization():
     """Test dummy optimization simulation."""
     # Create activations
-    activations = OptimizablePromptEmbeddings(
-        hidden_size=64, num_layers=2, num_tokens=10, device=torch.device("cpu")
-    )
+    activations = create_dummy_activations(hidden_size=64, num_layers=2, num_tokens=10)
 
     # Store original values
     original_values = [act.clone() for act in activations.activations]
@@ -176,7 +183,7 @@ def test_save_loss_plot_with_matplotlib(temp_dir):
 
 def test_activations_clone():
     """Test that cloning activations creates independent copies."""
-    original = OptimizablePromptEmbeddings(hidden_size=64, num_layers=2, num_tokens=10)
+    original = create_dummy_activations(hidden_size=64, num_layers=2, num_tokens=10)
 
     # Clone the activations
     cloned = original.clone()
@@ -198,7 +205,7 @@ def test_activation_shapes():
     num_layers = 4
     num_tokens = 20
 
-    activations = OptimizablePromptEmbeddings(
+    activations = create_dummy_activations(
         hidden_size=hidden_size, num_layers=num_layers, num_tokens=num_tokens
     )
 
@@ -217,7 +224,7 @@ def test_activation_shapes():
 def test_device_placement_cpu():
     """Test that activations are placed on correct device."""
     # Test CPU device
-    cpu_activations = OptimizablePromptEmbeddings(
+    cpu_activations = create_dummy_activations(
         hidden_size=64, num_layers=2, num_tokens=10, device=torch.device("cpu")
     )
 
@@ -230,7 +237,7 @@ def test_device_placement_cuda():
     # Test CUDA device if available
     if torch.cuda.is_available():
         cuda_device = torch.device("cuda")
-        cuda_activations = OptimizablePromptEmbeddings(
+        cuda_activations = create_dummy_activations(
             hidden_size=64, num_layers=2, num_tokens=10, device=cuda_device
         )
 
@@ -260,13 +267,7 @@ def test_argmax_round_trip():
             )
 
             # Decode back to text using argmax
-            decoded_text_old = embeddings_obj.argmax_decode_old()
             decoded_text = embeddings_obj.argmax_decode()
-
-            assert decoded_text == decoded_text_old, (
-                f"Argmax round trip failed for '{test_text}': "
-                f"got '{decoded_text}' instead of '{decoded_text_old}'"
-            )
 
             # The decoded text should match the original
             # Note: Some models may have slight differences in whitespace or special tokens
@@ -297,7 +298,7 @@ def test_argmax_round_trip():
             )
 
         # Decode perturbed embeddings
-        perturbed_decoded = embeddings_obj.argmax_decode(model_name=model_name)
+        perturbed_decoded = embeddings_obj.argmax_decode()
 
         # With small perturbation, we might get slightly different text
         # but it should still be similar (this is a weaker test)
@@ -309,9 +310,7 @@ def test_argmax_round_trip():
         with torch.no_grad():
             embeddings_obj.activations[0].data = original_embeddings
 
-        restored_decoded = embeddings_obj.argmax_decode(
-            model_name=model_name, device=torch.device("cpu")
-        )
+        restored_decoded = embeddings_obj.argmax_decode()
 
         assert (
             restored_decoded.strip() == test_text.strip()
