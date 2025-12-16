@@ -135,7 +135,8 @@ class OptimizablePromptEmbeddings(torch.nn.Module):
         self.load_model = load_model
 
         # Activations are uninitialized until build_from_prompt is called
-        # You must call build_from_prompt(num_tokens) before using this object
+        # You must call build_from_prompt(prompt_text) before using this object
+        self.seed_prompt = "UNINITIALIZED"
         self.num_tokens = "UNINITIALIZED"
         self.activations = "UNINITIALIZED"
 
@@ -151,18 +152,33 @@ class OptimizablePromptEmbeddings(torch.nn.Module):
             self.tokenizer = None
             self.model = None
 
-    def build_from_prompt(self, num_tokens: int):
+    def build_from_prompt(self, prompt_text: str):
         """
-        Initialize the activations for a prompt with the given number of tokens.
+        Initialize the activations from a text prompt.
 
-        This must be called before using the object if it was created without
-        providing num_tokens to __init__.
+        This tokenizes the prompt text to determine num_tokens and initializes
+        the activations. Must be called before using the object.
 
         Args:
-            num_tokens: The number of tokens in the prompt
+            prompt_text: The text prompt to use
         """
-        self.num_tokens = num_tokens
+        if self.tokenizer is None:
+            raise RuntimeError(
+                "Cannot build from prompt without a tokenizer. "
+                "Create the object with load_model=True or provide a tokenizer."
+            )
+
+        self.seed_prompt = prompt_text
+
+        # Tokenize the text to get num_tokens
+        inputs = self.tokenizer(prompt_text, return_tensors="pt").to(self.device)
+        input_ids = inputs["input_ids"]
+        self.num_tokens = input_ids.shape[1]
+
+        # Initialize activations with random values
         self._initialize_activations()
+
+        return input_ids
 
     def _initialize_activations(self):
         """Initialize the activation tensors with random values."""
@@ -199,9 +215,14 @@ class OptimizablePromptEmbeddings(torch.nn.Module):
         """
         Create an OptimizablePromptEmbeddings object from a text prompt.
 
+        This method:
+        1. Creates the object (loads model/tokenizer)
+        2. Tokenizes the prompt via build_from_prompt()
+        3. Runs the model to extract actual hidden states from the prompt
+
         Args:
             text: The text prompt to use
-            model_name: The name of the model to use (default: Llama-3.2-1B)
+            model_name: The name of the model to use
             device: The device to use for computation
             dtype: The data type to use for the activations
             use_cache: Whether to use the KV cache when running the model
@@ -219,8 +240,7 @@ class OptimizablePromptEmbeddings(torch.nn.Module):
         hidden_size = config.hidden_size
         num_layers = config.num_hidden_layers
 
-        # Create the activations object without knowing num_tokens yet
-        # This will load the model and tokenizer
+        # Create the activations object (loads model and tokenizer)
         activations_obj = cls(
             hidden_size=hidden_size,
             num_layers=num_layers,
@@ -230,15 +250,10 @@ class OptimizablePromptEmbeddings(torch.nn.Module):
             load_model=True,
         )
 
-        # Now tokenize the text using the loaded tokenizer
-        inputs = activations_obj.tokenizer(text, return_tensors="pt").to(actual_device)
-        input_ids = inputs["input_ids"]
-        num_tokens = input_ids.shape[1]
+        # Tokenize the prompt and initialize activations
+        input_ids = activations_obj.build_from_prompt(text)
 
-        # Initialize activations with the determined number of tokens
-        activations_obj.build_from_prompt(num_tokens)
-
-        # Run the model and extract activations
+        # Run the model and extract actual activations from the prompt
         with torch.no_grad():
             outputs = activations_obj.model(
                 input_ids=input_ids,

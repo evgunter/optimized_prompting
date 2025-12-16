@@ -90,7 +90,10 @@ def create_activations_and_model(args, device, prompt_text):
         activations = OptimizablePromptEmbeddings(
             hidden_size=128, num_layers=4, device=device, load_model=False
         )
-        activations.build_from_prompt(num_tokens=20)
+        # For dummy mode, manually set the parameters since we don't have a tokenizer
+        activations.seed_prompt = prompt_text
+        activations.num_tokens = 20
+        activations._initialize_activations()
         print(
             f"Successfully created dummy activations with shape: {activations.activations[0].shape}"
         )
