@@ -154,14 +154,12 @@ def optimize_activations(
         # outputs = optimized_activations.forward(model, target_tokens[:, :-1])
 
         outputs = optimized_activations.forward(
-            model, torch.tensor([[]], dtype=torch.long, device=device)
+            torch.tensor([[]], dtype=torch.long, device=device)
         )
 
         DEMO_GENERATIONS = True
         if DEMO_GENERATIONS:
-            decoded_optimized = optimized_activations.argmax_decode(
-                model_name=model_name, device=device
-            )
+            decoded_optimized = optimized_activations.argmax_decode()
             print(f"\nargmax input at step {step}: '{decoded_optimized}'")
 
             # TODO: this would really be ideal with a diffusion model...
@@ -268,7 +266,7 @@ def generate_and_evaluate_text(
     ).to(device)
 
     # Try to use the forward method with the optimized activations
-    outputs = optimized_activations.forward(model, continuation_start)
+    outputs = optimized_activations.forward(continuation_start)
     generated_ids = model.generate(
         inputs_embeds=outputs.hidden_states[-1],
         max_new_tokens=50,
