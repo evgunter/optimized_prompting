@@ -144,7 +144,7 @@ class OptimizablePromptEmbeddings(torch.nn.Module):
         if load_model:
             self.tokenizer = AutoTokenizer.from_pretrained(model_name)
             self.model = AutoModelForCausalLM.from_pretrained(
-                model_name, torch_dtype=self.dtype, device_map=device
+                model_name, dtype=self.dtype, device_map=device
             )
             self.model.eval()
             self.model.to(self.device)

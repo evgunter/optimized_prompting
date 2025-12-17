@@ -57,7 +57,7 @@ def create_activations_and_model(args, device, prompt_text):
             tokenizer = AutoTokenizer.from_pretrained(model_name)
             model = AutoModelForCausalLM.from_pretrained(
                 model_name,
-                torch_dtype=(
+                dtype=(
                     torch.float16 if torch.cuda.is_available() else torch.float32
                 ),
                 device_map=device,

@@ -194,7 +194,7 @@ class OptimizablePromptEmbeddings(nn.Module):
             self.tokenizer = AutoTokenizer.from_pretrained(self.config.model_name)
             self.model = AutoModelForCausalLM.from_pretrained(
                 self.config.model_name,
-                torch_dtype=self.config.dtype,
+                dtype=self.config.dtype,
                 device_map=self.config.device,
             )
             self.model.eval()
