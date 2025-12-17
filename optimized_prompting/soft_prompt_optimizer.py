@@ -235,7 +235,7 @@ class SoftPromptOptimizer:
                 temperature: float = 0.7,
                 top_p: float = 0.9,
                 do_sample: bool = True,
-                prime_with_target: bool = True) -> str:
+                prime_with_target: bool = False) -> str:
         """
         Generate text using optimized soft prompts.
 
