@@ -51,12 +51,12 @@ class PromptOptimizer:
     def compute_loss(self, model_outputs, target_ids: torch.Tensor,
                     prompt_length: int) -> torch.Tensor:
         """
-        Compute cross-entropy loss for continuation tokens.
+        Compute cross-entropy loss for predicting target tokens.
 
         Args:
             model_outputs: Output from the model forward pass.
             target_ids: Target token IDs to optimize towards.
-            prompt_length: Number of prompt tokens (to skip in loss).
+            prompt_length: Number of prompt tokens.
 
         Returns:
             Cross-entropy loss tensor.
@@ -68,11 +68,16 @@ class PromptOptimizer:
             logits = model_outputs.logits
             loss_fct = nn.CrossEntropyLoss()
 
+            # If we have no continuation, use the last prompt position to predict the first target token
+            if logits.shape[1] <= prompt_length:
+                # Use last position of prompt to predict first target token
+                last_logits = logits[:, -1, :]  # [batch_size, vocab_size]
+                first_target = target_ids[:, 0]  # [batch_size]
+                loss = loss_fct(last_logits, first_target)
+                return loss
+
             # Extract continuation logits (skip prompt tokens)
             continuation_logits = logits[:, prompt_length:, :]
-
-            # TODO: Add better handling for length mismatches
-            # Currently using simple truncation/padding approach
             continuation_length = continuation_logits.shape[1]
             target_length = target_ids.shape[1]
 
@@ -152,12 +157,14 @@ class PromptOptimizer:
                         prompt_len = self.activation_manager.num_tokens
                         total_len = hidden_states.shape[1]
 
-                        combined = torch.zeros_like(hidden_states)
-                        combined[:, :prompt_len] = expanded_activations
                         if total_len > prompt_len:
-                            combined[:, prompt_len:] = hidden_states[:, prompt_len:]
-
-                        new_hidden_states = combined
+                            # Concatenate our activations with the continuation
+                            new_hidden_states = torch.cat([
+                                expanded_activations,
+                                hidden_states[:, prompt_len:]
+                            ], dim=1)
+                        else:
+                            new_hidden_states = expanded_activations[:, :total_len]
                     else:
                         # Just use our activations
                         new_hidden_states = expanded_activations

@@ -143,100 +143,21 @@ def optimize_activations(
         "\nPerforming optimization to maximize the probability of generating the target text..."
     )
 
-    # Tokenize the target text
-    target_tokens = tokenizer(target_text, return_tensors="pt").input_ids.to(device)
+    # Use the built-in optimize method which properly updates the internal activations
+    results = optimized_activations.optimize(
+        target_text=target_text,
+        learning_rate=learning_rate,
+        num_steps=num_steps,
+        verbose=verbose
+    )
 
-    # Optimization loop
-    optimizer = torch.optim.Adam(optimized_activations.parameters(), lr=learning_rate)
+    losses = results["losses"]
 
-    # Track losses for reporting
-    losses = []
-
-    for step in range(num_steps):
-        optimizer.zero_grad()
-
-        # Forward pass using our custom activations
-        # Since we're optimizing the full prompt, we need to pass the full target
-        # TODO: why is this passing the target at all? that seems wrong--we want to generate the target, not include it in the prompt.
-        # outputs = optimized_activations.forward(model, target_tokens[:, :-1])
-
-        outputs = optimized_activations.forward(
-            torch.tensor([[]], dtype=torch.long, device=device)
-        )
-
-        DEMO_GENERATIONS = True
-        if DEMO_GENERATIONS:
-            decoded_optimized = optimized_activations.to_text(method="cosine")
-            print(f"\nargmax input at step {step}: '{decoded_optimized}'")
-
-            # TODO: this would really be ideal with a diffusion model...
-            # TODO: how do these approaches differ?
-            generated_ids = model.generate(
-                inputs_embeds=outputs.hidden_states[-1],
-                max_new_tokens=50,
-                do_sample=True,
-                # do_sample=False,
-                # top_p=0.9,
-                # temperature=0.0,  # deterministic for easier debugging
-            )
-            decoded_outputs = tokenizer.decode(
-                generated_ids[0], skip_special_tokens=True
-            )
-            print(f"\nGenerated text at step {step}: '{decoded_outputs}'")
-
-            # decode outputs
-            # print(
-            #     f"\noutputs.hidden_states[-1].shape: {outputs.hidden_states[-1].shape}"
-            # )
-            # decoded_outputs = tokenizer.decode(
-            #     outputs.hidden_states[-1][0], skip_special_tokens=True
-            # )
-            # print(f"\nGenerated text at step {step}: '{decoded_outputs}'")
-
-        # The prompt_length should be the number of tokens in the optimized prompt
-        # loss = compute_loss(
-        #     outputs,
-        #     target_tokens,
-        #     optimized_activations.num_tokens,
-        #     tokenizer,
-        #     device,
-        # )
-        # TODO: understand above
-        # TODO: fix this temporary
-        # just compare the first target token to the first output logit
-        print(
-            f"\noutputs.hidden_states[-1].shape: {outputs.hidden_states[-1].shape}, dtype: {outputs.hidden_states[-1].dtype}"
-        )
-        print(
-            f"\ntarget_tokens.shape: {target_tokens.shape}, dtype: {target_tokens.dtype}"
-        )
-        # decode the target tokens back into text
-        # TODO remove
-        target_text = tokenizer.decode(target_tokens[0], skip_special_tokens=True)
-        print(f"\ntarget_text: {target_text}")
-
-        # Get model's language modeling head to compute logits
-        # Pass the hidden states through the language modeling head to get logits
-        lm_logits = model.lm_head(
-            outputs.hidden_states[-1]
-        )  # [batch_size, seq_len, vocab_size]
-
-        # Use the logits from the last token position for loss calculation
-        # Compare against the target token (first token of target_tokens)
-        loss = torch.nn.CrossEntropyLoss()(
-            lm_logits[:, -1, :],  # logits for last position: [batch_size, vocab_size]
-            target_tokens[:, 0],  # first target token: [batch_size]
-        )
-
-        # Backward pass and optimization step
-        loss.backward()
-        optimizer.step()
-
-        losses.append(loss.item())
-
-        # Print progress
-        if verbose or step == 0 or step == num_steps - 1 or (step + 1) % 10 == 0:
-            print(f"Step {step + 1}/{num_steps}, Loss: {loss.item():.4f}")
+    # Show generation examples during optimization
+    if verbose:
+        print("\nOptimization complete. Demonstrating text decoding after optimization:")
+        decoded_optimized = optimized_activations.to_text(method="cosine")
+        print(f"Decoded prompt after optimization: '{decoded_optimized}'")
 
     return losses
 
@@ -269,30 +190,32 @@ def generate_and_evaluate_text(
 ):
     """Generate text using optimized activations and evaluate results."""
     print("\nGenerating text with optimized activations...")
-    # We don't need to re-tokenize since the prompt already includes the question
-    # Just generate continuation from the optimized prompt activations
 
-    # Create dummy input_ids to trigger continuation generation
-    # We use a single token to trigger generation after our prompt
-    continuation_start = tokenizer.encode(
-        " ", add_special_tokens=False, return_tensors="pt"
-    ).to(device)
-
-    # Try to use the forward method with the optimized activations
-    outputs = optimized_activations.forward(continuation_start)
-    generated_ids = model.generate(
-        inputs_embeds=outputs.hidden_states[-1],
-        max_new_tokens=50,
-        do_sample=True,
-        top_p=0.9,
-        temperature=0.7,
-    )
-
-    generated_text = tokenizer.decode(generated_ids[0], skip_special_tokens=True)
-    print(f"\nGenerated text: '{generated_text}'")
+    # Use the built-in generate method which properly uses hooks
+    generated_text = ""
+    if hasattr(optimized_activations, 'generate'):
+        try:
+            generated_text = optimized_activations.generate(
+                max_new_tokens=50,
+                temperature=0.7,
+                top_p=0.9,
+                do_sample=True
+            )
+            print(f"\nGenerated text: '{generated_text}'")
+        except Exception as e:
+            print(f"Error generating text: {e}")
+            # Fallback: just show the decoded text
+            decoded_text = optimized_activations.to_text(method="cosine")
+            print(f"Decoded optimized prompt: '{decoded_text}'")
+            return
+    else:
+        print("Generate method not available, showing decoded text instead:")
+        decoded_text = optimized_activations.to_text(method="cosine")
+        print(f"Decoded optimized prompt: '{decoded_text}'")
+        return
 
     # Check if the target text appears in the generated text
-    if target_text.lower() in generated_text.lower():
+    if generated_text and target_text.lower() in generated_text.lower():
         print(
             f"\nSuccess! The target text '{target_text}' appears in the generated output."
         )
@@ -343,6 +266,11 @@ def create_argument_parser():
         "--use-dummy",
         action="store_true",
         help="Use a dummy model for demonstration purposes",
+    )
+    parser.add_argument(
+        "--use-soft-prompts",
+        action="store_true",
+        help="Use soft prompts (learnable embeddings) instead of hook-based optimization",
     )
     parser.add_argument(
         "--model-name",
@@ -431,8 +359,14 @@ def main():
     target_text = args.target_text
     print(f"Target text: {target_text}")
 
-    # Create a copy for optimization
-    optimized_activations = activations.clone()
+    # Enable soft prompts if requested
+    if args.use_soft_prompts:
+        print("\nEnabling soft prompts for optimization...")
+        activations.enable_soft_prompts(num_tokens=20)
+        optimized_activations = activations  # Use the same instance for soft prompts
+    else:
+        # Create a copy for optimization (hook-based approach)
+        optimized_activations = activations.clone()
 
     # Perform optimization
     if args.use_real_model and model is not None and tokenizer is not None:

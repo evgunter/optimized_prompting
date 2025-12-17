@@ -14,6 +14,7 @@ from .activation_manager import ActivationManager, ActivationState
 from .config import PromptOptimizationConfig
 from .model_adapters import ModelAdapter, create_model_adapter, ModelType
 from .prompt_optimizer import PromptOptimizer
+from .soft_prompt_optimizer import SoftPromptOptimizer
 from .text_decoder import TextDecoder, ArgmaxDecoder, create_decoder
 from .exceptions import (
     InitializationError,
@@ -54,6 +55,8 @@ class OptimizablePromptEmbeddings(nn.Module):
         self.tokenizer: Optional[Any] = None
         self.model_adapter: Optional[ModelAdapter] = None
         self.optimizer: Optional[PromptOptimizer] = None
+        self.soft_prompt_optimizer: Optional[SoftPromptOptimizer] = None
+        self.use_soft_prompts: bool = False
         self.decoder: Optional[TextDecoder] = None
 
     @classmethod
@@ -228,6 +231,29 @@ class OptimizablePromptEmbeddings(nn.Module):
                 self.config,
             )
 
+    def enable_soft_prompts(self, num_tokens: Optional[int] = None) -> None:
+        """
+        Enable soft prompt optimization mode.
+
+        Args:
+            num_tokens: Number of soft prompt tokens. If None, uses current num_tokens.
+        """
+        if not self.model or not self.tokenizer:
+            raise UninitializedError("Model and tokenizer must be loaded first")
+
+        num_tokens = num_tokens or self.activation_manager.num_tokens
+        if not num_tokens:
+            raise ValueError("num_tokens must be specified")
+
+        self.soft_prompt_optimizer = SoftPromptOptimizer(
+            model=self.model,
+            model_adapter=self.model_adapter,
+            tokenizer=self.tokenizer,
+            config=self.config,
+            num_tokens=num_tokens
+        )
+        self.use_soft_prompts = True
+
     def build_from_prompt(self, prompt_text: str) -> torch.Tensor:
         """
         Initialize activations from a text prompt.
@@ -298,14 +324,23 @@ class OptimizablePromptEmbeddings(nn.Module):
         Raises:
             UninitializedError: If not properly initialized.
         """
-        if not self.optimizer:
-            raise UninitializedError(
-                "Optimizer not initialized. Load a model first."
+        if self.use_soft_prompts and self.soft_prompt_optimizer:
+            # Use soft prompt optimization
+            return self.soft_prompt_optimizer.optimize(
+                target_text,
+                learning_rate or self.config.learning_rate,
+                num_steps or 100,
+                verbose
             )
-
-        return self.optimizer.optimize(
-            target_text, learning_rate, num_steps, verbose
-        )
+        elif self.optimizer:
+            # Use traditional hook-based optimization
+            return self.optimizer.optimize(
+                target_text, learning_rate, num_steps, verbose
+            )
+        else:
+            raise UninitializedError(
+                "No optimizer available. Load a model and optionally enable soft prompts."
+            )
 
     def to_text(self, method: str = "cosine") -> str:
         """
@@ -322,15 +357,57 @@ class OptimizablePromptEmbeddings(nn.Module):
         Raises:
             UninitializedError: If not properly initialized.
         """
-        if not self.model_adapter or not self.tokenizer:
+        if self.use_soft_prompts and self.soft_prompt_optimizer:
+            # Decode soft prompts
+            return self.soft_prompt_optimizer.decode_soft_prompt()
+        elif self.model_adapter and self.tokenizer:
+            # Decode traditional activations
+            decoder = create_decoder(
+                method, self.activation_manager, self.model_adapter, self.tokenizer
+            )
+            return decoder.decode()
+        else:
             raise UninitializedError(
                 "Model adapter or tokenizer not initialized."
             )
 
-        decoder = create_decoder(
-            method, self.activation_manager, self.model_adapter, self.tokenizer
-        )
-        return decoder.decode()
+    def generate(self, max_new_tokens: int = 50,
+                temperature: float = 0.7,
+                top_p: float = 0.9,
+                do_sample: bool = True) -> str:
+        """
+        Generate text using the optimized activations.
+
+        Args:
+            max_new_tokens: Maximum number of tokens to generate.
+            temperature: Sampling temperature.
+            top_p: Nucleus sampling parameter.
+            do_sample: Whether to use sampling or greedy decoding.
+
+        Returns:
+            Generated text string.
+
+        Raises:
+            UninitializedError: If optimizer not initialized.
+        """
+        if self.use_soft_prompts and self.soft_prompt_optimizer:
+            return self.soft_prompt_optimizer.generate(
+                max_new_tokens=max_new_tokens,
+                temperature=temperature,
+                top_p=top_p,
+                do_sample=do_sample
+            )
+        elif self.optimizer:
+            return self.optimizer.generate(
+                max_new_tokens=max_new_tokens,
+                temperature=temperature,
+                top_p=top_p,
+                do_sample=do_sample
+            )
+        else:
+            raise UninitializedError(
+                "No optimizer available. Load a model and optionally enable soft prompts."
+            )
 
     def clone(self) -> "OptimizablePromptEmbeddings":
         """
