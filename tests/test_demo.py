@@ -247,8 +247,13 @@ def test_device_placement_cuda():
         pytest.skip("CUDA not available")
 
 
-def test_argmax_round_trip():
-    """Test that argmax decoding correctly reconstructs text from embeddings."""
+def test_cosine_similarity_round_trip():
+    """Test that cosine similarity decoding correctly reconstructs text from embeddings.
+
+    Note: We use cosine similarity (not argmax via LM head) for round-trip because
+    the LM head predicts *next* tokens, not the current tokens. Cosine similarity
+    with the embedding matrix correctly reconstructs the original tokens.
+    """
     # Test texts of varying lengths
     test_texts = [
         "Hello world",
@@ -266,13 +271,13 @@ def test_argmax_round_trip():
                 test_text, model_name=model_name, dtype=torch.float32
             )
 
-            # Decode back to text using argmax
-            decoded_text = embeddings_obj.argmax_decode()
+            # Decode back to text using cosine similarity with embedding matrix
+            decoded_text = embeddings_obj.to_text(method="cosine")
 
             # The decoded text should match the original
             # Note: Some models may have slight differences in whitespace or special tokens
             assert decoded_text.strip() == test_text.strip(), (
-                f"Argmax round trip failed for '{test_text}': "
+                f"Cosine similarity round trip failed for '{test_text}': "
                 f"got '{decoded_text}' instead"
             )
 
@@ -298,7 +303,7 @@ def test_argmax_round_trip():
             )
 
         # Decode perturbed embeddings
-        perturbed_decoded = embeddings_obj.argmax_decode()
+        perturbed_decoded = embeddings_obj.to_text(method="cosine")
 
         # With small perturbation, we might get slightly different text
         # but it should still be similar (this is a weaker test)
@@ -310,7 +315,7 @@ def test_argmax_round_trip():
         with torch.no_grad():
             embeddings_obj.activations[0].data = original_embeddings
 
-        restored_decoded = embeddings_obj.argmax_decode()
+        restored_decoded = embeddings_obj.to_text(method="cosine")
 
         assert (
             restored_decoded.strip() == test_text.strip()
