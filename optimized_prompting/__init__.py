@@ -1,6 +1,3 @@
-# Import compute_loss from old module (still needed)
-from .prompt_activations import compute_loss
-
 # Import refactored OptimizablePromptEmbeddings from new module
 from .prompt_embeddings import OptimizablePromptEmbeddings
 
@@ -32,9 +29,8 @@ from .prompt_optimizer import PromptOptimizer
 from .text_decoder import TextDecoder
 
 __all__ = [
-    # Legacy exports for backward compatibility
+    # Main export
     "OptimizablePromptEmbeddings",
-    "compute_loss",
     # New refactored components
     "ActivationManager",
     "ActivationState",
