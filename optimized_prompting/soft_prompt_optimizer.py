@@ -171,6 +171,7 @@ class SoftPromptOptimizer:
         return loss
 
     def optimize(self, target_text: str,
+                context_text: Optional[str] = None,
                 learning_rate: float = 0.01,
                 num_steps: int = 100,
                 verbose: bool = True) -> Dict[str, Any]:
@@ -179,6 +180,7 @@ class SoftPromptOptimizer:
 
         Args:
             target_text: Target text to optimize towards.
+            context_text: Optional context to append after soft prompts (for context-based training).
             learning_rate: Learning rate for optimization.
             num_steps: Number of optimization steps.
             verbose: Whether to print progress.
@@ -188,8 +190,16 @@ class SoftPromptOptimizer:
         """
         # Tokenize target
         target_tokens = self.tokenizer(
-            target_text, return_tensors="pt"
-        ).input_ids.to(self.config.device)
+            target_text, return_tensors="pt", add_special_tokens=False
+        )["input_ids"].to(self.config.device)
+
+        # Tokenize context if provided
+        if context_text:
+            context_tokens = self.tokenizer(
+                context_text, return_tensors="pt", add_special_tokens=False
+            )["input_ids"].to(self.config.device)
+        else:
+            context_tokens = None
 
         # Create optimizer for soft embeddings only
         optimizer = torch.optim.Adam([self.soft_embeddings], lr=learning_rate)
@@ -200,11 +210,33 @@ class SoftPromptOptimizer:
         for step in range(num_steps):
             optimizer.zero_grad()
 
-            # Forward pass with soft prompts
-            outputs = self.forward()
+            if context_text and context_tokens is not None:
+                # Context-based training: soft prompts + context should predict target
+                outputs = self.forward(input_ids=context_tokens)
 
-            # Compute loss
-            loss = self.compute_loss(outputs, target_tokens)
+                # Get logits after soft prompts
+                logits = outputs.logits
+                if logits.shape[1] > self.num_tokens:
+                    context_logits = logits[:, self.num_tokens:, :]
+
+                    # Create targets: context should predict target
+                    full_sequence = torch.cat([context_tokens, target_tokens], dim=1)
+                    targets = full_sequence[:, 1:]  # Shift for next-token prediction
+
+                    min_len = min(context_logits.shape[1], targets.shape[1])
+                    if min_len > 0:
+                        loss = nn.CrossEntropyLoss()(
+                            context_logits[:, :min_len].reshape(-1, logits.shape[-1]),
+                            targets[:, :min_len].reshape(-1)
+                        )
+                    else:
+                        loss = self.compute_loss(outputs, target_tokens)
+                else:
+                    loss = self.compute_loss(outputs, target_tokens)
+            else:
+                # Original training: soft prompts directly predict target
+                outputs = self.forward()
+                loss = self.compute_loss(outputs, target_tokens)
 
             # Backward pass
             loss.backward()

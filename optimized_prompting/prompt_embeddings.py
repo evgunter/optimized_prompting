@@ -306,7 +306,9 @@ class OptimizablePromptEmbeddings(nn.Module):
 
         return self.optimizer._forward_with_hooks(extra_input_ids, attention_mask)
 
-    def optimize(self, target_text: str, learning_rate: Optional[float] = None,
+    def optimize(self, target_text: str,
+                context_text: Optional[str] = None,
+                learning_rate: Optional[float] = None,
                 num_steps: Optional[int] = None,
                 verbose: bool = True) -> Dict[str, Any]:
         """
@@ -314,6 +316,7 @@ class OptimizablePromptEmbeddings(nn.Module):
 
         Args:
             target_text: Text to optimize towards.
+            context_text: Optional context for soft prompt training (improves generation).
             learning_rate: Learning rate for optimization.
             num_steps: Number of optimization steps.
             verbose: Whether to print progress.
@@ -325,15 +328,16 @@ class OptimizablePromptEmbeddings(nn.Module):
             UninitializedError: If not properly initialized.
         """
         if self.use_soft_prompts and self.soft_prompt_optimizer:
-            # Use soft prompt optimization
+            # Use soft prompt optimization (with optional context)
             return self.soft_prompt_optimizer.optimize(
                 target_text,
+                context_text,
                 learning_rate or self.config.learning_rate,
                 num_steps or 100,
                 verbose
             )
         elif self.optimizer:
-            # Use traditional hook-based optimization
+            # Use traditional hook-based optimization (ignores context)
             return self.optimizer.optimize(
                 target_text, learning_rate, num_steps, verbose
             )
