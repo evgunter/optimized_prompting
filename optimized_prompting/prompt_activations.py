@@ -576,54 +576,6 @@ class OptimizablePromptEmbeddings(torch.nn.Module):
         """same as get_activations, but detached"""
         return torch.tensor(self.activations[0].detach().numpy())
 
-    # TODO remove
-    def argmax_decode_old(self) -> str:
-        """
-        Decode the activations back into text by finding the closest tokens in embedding space.
-
-        This method finds the token embeddings that are closest to our optimized
-        activations using cosine similarity. This gives direct feedback about what
-        tokens the optimized embeddings represent without going through the full model.
-
-        Returns:
-            The decoded text string
-        """
-        token_embeddings = self.get_embeddings_no_grad()
-
-        # Get the learned embeddings (first element in activations)
-        # Shape: [num_tokens, hidden_size]
-        learned_embeddings = self.get_activations_no_grad()
-
-        # Normalize token embeddings and learned embeddings for cosine similarity
-        # Shape: [vocab_size, hidden_size]
-        norm_token_embeddings = torch.nn.functional.normalize(
-            token_embeddings, p=2, dim=-1
-        )
-        # Shape: [num_tokens, hidden_size]
-        norm_learned_embeddings = torch.nn.functional.normalize(
-            learned_embeddings, p=2, dim=-1
-        )
-
-        # TODO remove
-        print(f"\nnorm_token_embeddings.shape: {norm_token_embeddings.shape}")
-        print(f"\nnorm_learned_embeddings.shape: {norm_learned_embeddings.shape}")
-
-        # Compute cosine similarity between each activation and all embeddings
-        similarities = einsum(
-            norm_learned_embeddings,
-            norm_token_embeddings,
-            "num_tokens hidden, vocab_size hidden -> num_tokens vocab_size",
-        )
-
-        # Find the token with highest similarity for each position
-        closest_token_ids = torch.argmax(similarities, dim=-1)
-
-        # Decode the tokens back to text
-        decoded_text = self.tokenizer.decode(
-            closest_token_ids, skip_special_tokens=True
-        )
-
-        return decoded_text
 
     def to_text(
         self,
@@ -647,8 +599,11 @@ class OptimizablePromptEmbeddings(torch.nn.Module):
         # "Universal and Transferable Adversarial Attacks on Aligned Language Models"
         # to find a text prompt that produces activations close to our optimized ones
         #
-        # for now, use the cosine similarity decoder as a baseline
-        return self.argmax_decode_old()  # This uses cosine similarity despite the name
+        # This functionality is now implemented in the refactored prompt_embeddings module
+        raise NotImplementedError(
+            "to_text() has been moved to the refactored OptimizablePromptEmbeddings class "
+            "in prompt_embeddings.py. Use that class instead."
+        )
 
     def optimize(
         self,
