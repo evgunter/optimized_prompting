@@ -267,7 +267,8 @@ class SoftPromptOptimizer:
                 temperature: float = 0.7,
                 top_p: float = 0.9,
                 do_sample: bool = True,
-                prime_with_target: bool = False) -> str:
+                prime_with_target: bool = False,
+                decode_soft_prompt_positions: bool = False) -> str:
         """
         Generate text using optimized soft prompts.
 
@@ -277,6 +278,9 @@ class SoftPromptOptimizer:
             top_p: Nucleus sampling probability.
             do_sample: Whether to use sampling.
             prime_with_target: If True, start generation with a space to avoid immediate EOS.
+            decode_soft_prompt_positions: If True, decode predictions at soft prompt positions.
+                Set to True when soft prompts are trained to directly output target text.
+                Set to False when soft prompts are used as context for generation.
 
         Returns:
             Generated text string.
@@ -304,24 +308,39 @@ class SoftPromptOptimizer:
             )
 
             # Decode the generated text
-            if prime_with_target:
-                # Skip soft prompt positions and prime token
-                start_idx = self.num_tokens + 1
+            if decode_soft_prompt_positions:
+                # Decode including soft prompt positions (for direct optimization)
+                # This is for when soft prompts are trained to directly output target text
+                # Find first EOS token to avoid decoding past it
+                eos_positions = (generated_ids[0] == self.tokenizer.eos_token_id).nonzero()
+                if len(eos_positions) > 0:
+                    end_pos = eos_positions[0].item()
+                    generated_text = self.tokenizer.decode(
+                        generated_ids[0][:end_pos],
+                        skip_special_tokens=True
+                    )
+                else:
+                    generated_text = self.tokenizer.decode(
+                        generated_ids[0],
+                        skip_special_tokens=True
+                    )
             else:
-                # Skip soft prompt positions
-                start_idx = self.num_tokens
+                # Skip soft prompt positions (for context-based generation)
+                if prime_with_target:
+                    # Skip soft prompt positions and prime token
+                    start_idx = self.num_tokens + 1
+                else:
+                    # Skip soft prompt positions
+                    start_idx = self.num_tokens
 
-            if generated_ids.shape[1] > start_idx:
-                generated_text = self.tokenizer.decode(
-                    generated_ids[0][start_idx:],
-                    skip_special_tokens=True
-                )
-            else:
-                # If nothing generated beyond prompts
-                generated_text = self.tokenizer.decode(
-                    generated_ids[0],
-                    skip_special_tokens=True
-                )
+                if generated_ids.shape[1] > start_idx:
+                    generated_text = self.tokenizer.decode(
+                        generated_ids[0][start_idx:],
+                        skip_special_tokens=True
+                    )
+                else:
+                    # If nothing generated beyond prompts
+                    generated_text = ""
 
             return generated_text
 

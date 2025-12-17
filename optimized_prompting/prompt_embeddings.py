@@ -378,7 +378,8 @@ class OptimizablePromptEmbeddings(nn.Module):
     def generate(self, max_new_tokens: int = 50,
                 temperature: float = 0.7,
                 top_p: float = 0.9,
-                do_sample: bool = True) -> str:
+                do_sample: bool = True,
+                decode_soft_prompt_positions: bool = False) -> str:
         """
         Generate text using the optimized activations.
 
@@ -387,6 +388,9 @@ class OptimizablePromptEmbeddings(nn.Module):
             temperature: Sampling temperature.
             top_p: Nucleus sampling parameter.
             do_sample: Whether to use sampling or greedy decoding.
+            decode_soft_prompt_positions: For soft prompts, whether to decode the
+                soft prompt positions themselves (True for direct optimization)
+                or skip them (False for context-based generation).
 
         Returns:
             Generated text string.
@@ -399,7 +403,8 @@ class OptimizablePromptEmbeddings(nn.Module):
                 max_new_tokens=max_new_tokens,
                 temperature=temperature,
                 top_p=top_p,
-                do_sample=do_sample
+                do_sample=do_sample,
+                decode_soft_prompt_positions=decode_soft_prompt_positions
             )
         elif self.optimizer:
             return self.optimizer.generate(

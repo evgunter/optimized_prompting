@@ -109,9 +109,19 @@ When soft prompts initially produced empty text during generation, I created thr
    - Model and embeddings save correctly
    - Generation behavior slightly different after load
 
+### Fixed Issues ✅
+
+**Soft Prompt Decoding Bug (FIXED)**
+- **Issue**: Generation appeared empty when soft prompts were trained to directly output target text
+- **Cause**: The `generate()` method was incorrectly skipping soft prompt positions, treating them as input rather than output
+- **Fix**: Added `decode_soft_prompt_positions` parameter to control whether to decode soft prompt positions
+- **Usage**:
+  - Set to `True` for direct optimization (soft prompts → target)
+  - Set to `False` for context-based generation (soft prompts + context → target)
+
 ## Usage Examples
 
-### Basic Soft Prompt Optimization with Context
+### Direct Soft Prompt Optimization (For Fixed Output)
 
 ```python
 from optimized_prompting import OptimizablePromptEmbeddings
@@ -126,7 +136,37 @@ embeddings = OptimizablePromptEmbeddings.from_text(
 # Enable soft prompts
 embeddings.enable_soft_prompts(num_tokens=10)
 
-# Optimize with context (recommended approach)
+# Optimize to directly output target
+embeddings.optimize(
+    target_text="The capital of France is Paris",
+    learning_rate=0.1,
+    num_steps=100
+)
+
+# Generate text - IMPORTANT: decode_soft_prompt_positions=True
+generated = embeddings.generate(
+    max_new_tokens=20,
+    decode_soft_prompt_positions=True  # Decode the soft prompt positions
+)
+print(f"Generated: {generated}")
+```
+
+### Context-Based Soft Prompt Optimization (For Flexible Generation)
+
+```python
+from optimized_prompting import OptimizablePromptEmbeddings
+
+# Create embeddings
+embeddings = OptimizablePromptEmbeddings.from_text(
+    text="Initial",
+    model_name="facebook/opt-125m",
+    device="cpu"
+)
+
+# Enable soft prompts
+embeddings.enable_soft_prompts(num_tokens=10)
+
+# Optimize with context (recommended for flexibility)
 embeddings.optimize(
     target_text="Paris is the capital of France",
     context_text="The answer is:",
@@ -134,7 +174,7 @@ embeddings.optimize(
     num_steps=50
 )
 
-# Generate text
+# Generate text - decode_soft_prompt_positions=False (default)
 generated = embeddings.generate(max_new_tokens=20)
 print(f"Generated: {generated}")
 ```
