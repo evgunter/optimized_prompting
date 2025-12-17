@@ -307,29 +307,14 @@ class OptimizablePromptEmbeddings(nn.Module):
             target_text, learning_rate, num_steps, verbose
         )
 
-    def argmax_decode(self) -> str:
-        """
-        Decode activations to text using argmax.
-
-        Returns:
-            Decoded text.
-
-        Raises:
-            UninitializedError: If not properly initialized.
-        """
-        if not self.decoder:
-            raise UninitializedError(
-                "Decoder not initialized. Load a model first."
-            )
-
-        return self.decoder.decode()
-
-    def to_text(self, method: str = "argmax") -> str:
+    def to_text(self, method: str = "cosine") -> str:
         """
         Convert activations to text using specified method.
 
         Args:
-            method: Decoding method ("argmax" or "cosine").
+            method: Decoding method. Options:
+                - "cosine": Find closest tokens using cosine similarity with embedding matrix (default)
+                - "argmax": Use LM head to predict next tokens (not for reconstruction)
 
         Returns:
             Decoded text.

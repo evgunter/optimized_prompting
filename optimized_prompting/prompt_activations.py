@@ -538,13 +538,6 @@ class OptimizablePromptEmbeddings(torch.nn.Module):
 
         return new_obj
 
-    def argmax_decode(self) -> str:
-        """
-        Decode the activations back into text by finding the closest tokens in embedding space.
-        """
-        lm_logits = self.model.lm_head(self.get_embeddings_no_grad()[-1])
-        argmax_tokens = torch.argmax(lm_logits, dim=-1)
-        return self.tokenizer.decode(argmax_tokens, skip_special_tokens=True)
 
     def get_embeddings(self) -> torch.Tensor:
         """
@@ -654,8 +647,8 @@ class OptimizablePromptEmbeddings(torch.nn.Module):
         # "Universal and Transferable Adversarial Attacks on Aligned Language Models"
         # to find a text prompt that produces activations close to our optimized ones
         #
-        # for now, use the argmax decoder as a baseline
-        return self.argmax_decode()
+        # for now, use the cosine similarity decoder as a baseline
+        return self.argmax_decode_old()  # This uses cosine similarity despite the name
 
     def optimize(
         self,
