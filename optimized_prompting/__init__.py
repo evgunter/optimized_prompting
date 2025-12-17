@@ -1,17 +1,13 @@
-"""Optimized prompting library for gradient-based prompt optimization."""
+"""Optimized prompting library using soft prompts with proper gradient flow."""
 
 from .prompt_embeddings import OptimizablePromptEmbeddings
-from .activation_manager import ActivationManager, ActivationState
 from .config import PromptOptimizationConfig
 from .exceptions import (
     OptimizedPromptingError,
     InitializationError,
-    ActivationError,
     OptimizationError,
     SerializationError,
     ModelLoadingError,
-    TokenizationError,
-    DecodingError,
     ConfigurationError,
     UninitializedError,
 )
@@ -24,30 +20,21 @@ from .model_adapters import (
     create_model_adapter,
     detect_model_type,
 )
-from .prompt_optimizer import PromptOptimizer
-from .text_decoder import TextDecoder, ArgmaxDecoder, CosineSimilarityDecoder
+from .soft_prompt_optimizer import SoftPromptOptimizer
 
 __all__ = [
     "OptimizablePromptEmbeddings",
-    "ActivationManager",
-    "ActivationState",
     "PromptOptimizationConfig",
+    "SoftPromptOptimizer",
     "ModelType",
     "ModelAdapter",
-    "PromptOptimizer",
-    "TextDecoder",
-    "ArgmaxDecoder",
-    "CosineSimilarityDecoder",
     "create_model_adapter",
     "detect_model_type",
     "OptimizedPromptingError",
     "InitializationError",
-    "ActivationError",
     "OptimizationError",
     "SerializationError",
     "ModelLoadingError",
-    "TokenizationError",
-    "DecodingError",
     "ConfigurationError",
     "UninitializedError",
     "ModelAdapterError",

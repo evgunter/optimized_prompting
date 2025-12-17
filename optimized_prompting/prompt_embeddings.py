@@ -1,8 +1,8 @@
 """
-Refactored OptimizablePromptEmbeddings class.
+Simplified OptimizablePromptEmbeddings using only soft prompts.
 
-This module provides the main interface for working with optimizable
-prompt embeddings, now using a cleaner architecture with separated concerns.
+This version removes the problematic hook-based optimization in favor
+of the correct soft prompt approach with proper gradient flow.
 """
 
 from typing import Optional, Dict, Any
@@ -10,12 +10,9 @@ import torch
 import torch.nn as nn
 from transformers import AutoModelForCausalLM, AutoTokenizer
 
-from .activation_manager import ActivationManager, ActivationState
 from .config import PromptOptimizationConfig
 from .model_adapters import ModelAdapter, create_model_adapter, ModelType
-from .prompt_optimizer import PromptOptimizer
 from .soft_prompt_optimizer import SoftPromptOptimizer
-from .text_decoder import TextDecoder, ArgmaxDecoder, create_decoder
 from .exceptions import (
     InitializationError,
     ModelLoadingError,
@@ -26,10 +23,10 @@ from .exceptions import (
 
 class OptimizablePromptEmbeddings(nn.Module):
     """
-    Main class for optimizable prompt embeddings.
+    Simplified class for optimizable soft prompt embeddings.
 
-    This refactored version delegates responsibilities to specialized
-    components while providing a clean, unified API.
+    This version only uses soft prompts (learnable embeddings) which
+    provide proper gradient flow, unlike the hook-based approach.
     """
 
     def __init__(self, config: PromptOptimizationConfig):
@@ -42,281 +39,123 @@ class OptimizablePromptEmbeddings(nn.Module):
         super().__init__()
         self.config = config
 
-        # Initialize components
-        self.activation_manager = ActivationManager(
-            hidden_size=config.hidden_size,
-            num_layers=config.num_layers,
-            device=config.device,
-            dtype=config.dtype,
-        )
-
-        # Model components (initialized lazily or in from_text)
+        # Model components
         self.model: Optional[nn.Module] = None
         self.tokenizer: Optional[Any] = None
         self.model_adapter: Optional[ModelAdapter] = None
-        self.optimizer: Optional[PromptOptimizer] = None
         self.soft_prompt_optimizer: Optional[SoftPromptOptimizer] = None
-        self.use_soft_prompts: bool = False
-        self.decoder: Optional[TextDecoder] = None
+
+        # Initialize model if specified
+        if config.model_name:
+            self._load_model()
 
     @classmethod
-    def from_text(cls, text: str, model_name: str,
-                 device: Optional[torch.device] = None,
-                 dtype: torch.dtype = torch.float32,
-                 use_cache: bool = True) -> "OptimizablePromptEmbeddings":
+    def from_text(
+        cls,
+        text: str,
+        model_name: str = "facebook/opt-125m",
+        device: Optional[torch.device] = None,
+        num_tokens: int = 20
+    ) -> "OptimizablePromptEmbeddings":
         """
-        Create from a text prompt, extracting initial activations.
+        Create from text with automatic soft prompt initialization.
 
         Args:
-            text: The text prompt to initialize from.
+            text: Initial text (not used for soft prompts, kept for compatibility).
             model_name: Name of the model to use.
-            device: Device to use for computation.
-            dtype: Data type for tensors.
-            use_cache: Whether to use KV cache when extracting activations.
+            device: Device to use (default: auto-detect).
+            num_tokens: Number of soft prompt tokens to use.
 
         Returns:
             Initialized OptimizablePromptEmbeddings instance.
-
-        Raises:
-            ModelLoadingError: If model loading fails.
-            InitializationError: If initialization fails.
         """
-        try:
-            # Create configuration
-            config = PromptOptimizationConfig.from_model_name(
-                model_name=model_name,
-                device=device,
-                dtype=dtype,
-                seed_prompt=text,
-            )
+        if device is None:
+            device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
-            # Create instance
-            instance = cls(config)
+        # Create config
+        config = PromptOptimizationConfig(
+            model_name=model_name,
+            device=device
+            # model_type will be auto-detected
+        )
 
-            # Load model and tokenizer
-            instance._load_model_and_tokenizer()
-
-            # Tokenize the prompt
-            inputs = instance.tokenizer(text, return_tensors="pt").to(config.device)
-            input_ids = inputs["input_ids"]
-            num_tokens = input_ids.shape[1]
-
-            # Initialize activation manager with correct number of tokens
-            instance.activation_manager.initialize(num_tokens)
-
-            # Extract activations from model
-            with torch.no_grad():
-                outputs = instance.model(
-                    input_ids=input_ids,
-                    output_hidden_states=True,
-                    use_cache=use_cache,
-                )
-
-                # Copy hidden states to activation manager
-                hidden_states = outputs.hidden_states
-                activations_list = [
-                    hidden_state[0] for hidden_state in hidden_states
-                ]
-
-                # Re-initialize with actual activations
-                instance.activation_manager = ActivationManager(
-                    hidden_size=config.hidden_size,
-                    num_layers=config.num_layers,
-                    device=config.device,
-                    dtype=config.dtype,
-                )
-                instance.activation_manager.initialize_from_tensors(activations_list)
-
-            # Initialize decoder and optimizer
-            instance._initialize_components()
-
-            return instance
-
-        except Exception as e:
-            raise InitializationError(f"Failed to create from text: {e}")
-
-    @classmethod
-    def from_config(cls, config: PromptOptimizationConfig,
-                   initialize_random: bool = False) -> "OptimizablePromptEmbeddings":
-        """
-        Create from configuration with optional random initialization.
-
-        Args:
-            config: Configuration object.
-            initialize_random: Whether to randomly initialize activations.
-
-        Returns:
-            OptimizablePromptEmbeddings instance.
-        """
+        # Create instance
         instance = cls(config)
 
-        if config.model_type != ModelType.DUMMY:
-            instance._load_model_and_tokenizer()
-
-        if initialize_random and config.num_tokens:
-            instance.activation_manager.initialize(config.num_tokens)
-
-        if instance.model and instance.tokenizer:
-            instance._initialize_components()
+        # Enable soft prompts by default
+        instance.enable_soft_prompts(num_tokens=num_tokens)
 
         return instance
 
-    def _load_model_and_tokenizer(self) -> None:
-        """
-        Load the model and tokenizer based on configuration.
-
-        Raises:
-            ModelLoadingError: If loading fails.
-        """
-        if self.config.model_type == ModelType.DUMMY:
-            # For dummy model, create adapter but no real model/tokenizer
-            self.model_adapter = create_model_adapter(
-                ModelType.DUMMY,
-                None,
-                hidden_size=self.config.hidden_size,
-                num_layers=self.config.num_layers,
-                vocab_size=self.config.vocab_size,
-            )
-            # Create a minimal dummy tokenizer
-            class DummyTokenizer:
-                def __init__(self):
-                    self.eos_token_id = 0
-                    self.pad_token_id = 0
-
-                def encode(self, text, **kwargs):
-                    return torch.tensor([[1, 2, 3]])
-
-                def decode(self, ids, **kwargs):
-                    return "dummy text"
-
-            self.tokenizer = DummyTokenizer()
-            return
+    def _load_model(self) -> None:
+        """Load model and tokenizer."""
+        if not self.config.model_name:
+            raise ModelLoadingError("No model name specified in config.")
 
         try:
-            # Load real model and tokenizer
+            # Load tokenizer
             self.tokenizer = AutoTokenizer.from_pretrained(self.config.model_name)
+            if self.tokenizer.pad_token is None:
+                self.tokenizer.pad_token = self.tokenizer.eos_token
+
+            # Load model
             self.model = AutoModelForCausalLM.from_pretrained(
                 self.config.model_name,
-                dtype=self.config.dtype,
-                device_map=self.config.device,
+                torch_dtype=self.config.dtype
             )
             self.model.eval()
             self.model.to(self.config.device)
 
-            # Create model adapter
+            # Create model adapter (auto-detect type from model name)
+            from .model_adapters import detect_model_type
+            model_type = detect_model_type(self.config.model_name)
             self.model_adapter = create_model_adapter(
-                self.config.model_type, self.model
+                model_type, self.model
             )
+
+            # Update config with model info
+            if hasattr(self.model.config, 'hidden_size'):
+                self.config.hidden_size = self.model.config.hidden_size
+            if hasattr(self.model.config, 'num_hidden_layers'):
+                self.config.num_layers = self.model.config.num_hidden_layers
 
         except Exception as e:
-            raise ModelLoadingError(
-                f"Failed to load model {self.config.model_name}: {e}"
-            )
+            raise ModelLoadingError(f"Failed to load model {self.config.model_name}: {e}")
 
-    def _initialize_components(self) -> None:
-        """Initialize decoder and optimizer components."""
-        if self.model_adapter and self.tokenizer:
-            self.decoder = ArgmaxDecoder(
-                self.activation_manager,
-                self.model_adapter,
-                self.tokenizer,
-            )
-
-        if self.model and self.model_adapter and self.tokenizer:
-            self.optimizer = PromptOptimizer(
-                self.activation_manager,
-                self.model_adapter,
-                self.model,
-                self.tokenizer,
-                self.config,
-            )
-
-    def enable_soft_prompts(self, num_tokens: Optional[int] = None) -> None:
+    def enable_soft_prompts(self, num_tokens: int = 20) -> None:
         """
-        Enable soft prompt optimization mode.
+        Enable soft prompt optimization.
 
         Args:
-            num_tokens: Number of soft prompt tokens. If None, uses current num_tokens.
+            num_tokens: Number of soft prompt tokens to use.
         """
         if not self.model or not self.tokenizer:
-            raise UninitializedError("Model and tokenizer must be loaded first")
+            raise UninitializedError("Model must be loaded before enabling soft prompts.")
 
-        num_tokens = num_tokens or self.activation_manager.num_tokens
-        if not num_tokens:
-            raise ValueError("num_tokens must be specified")
-
+        # Create soft prompt optimizer
         self.soft_prompt_optimizer = SoftPromptOptimizer(
             model=self.model,
-            model_adapter=self.model_adapter,
             tokenizer=self.tokenizer,
+            model_adapter=self.model_adapter,
             config=self.config,
             num_tokens=num_tokens
         )
-        self.use_soft_prompts = True
 
-    def build_from_prompt(self, prompt_text: str) -> torch.Tensor:
+    def optimize(
+        self,
+        target_text: str,
+        context_text: Optional[str] = None,
+        learning_rate: Optional[float] = None,
+        num_steps: Optional[int] = None,
+        verbose: bool = True
+    ) -> Dict[str, Any]:
         """
-        Initialize activations from a text prompt.
-
-        Args:
-            prompt_text: Text to initialize from.
-
-        Returns:
-            Input token IDs.
-
-        Raises:
-            InitializationError: If initialization fails.
-        """
-        if not self.tokenizer:
-            raise InitializationError(
-                "Cannot build from prompt without a tokenizer"
-            )
-
-        self.config.seed_prompt = prompt_text
-
-        # Tokenize
-        inputs = self.tokenizer(prompt_text, return_tensors="pt").to(self.config.device)
-        input_ids = inputs["input_ids"]
-        num_tokens = input_ids.shape[1]
-
-        # Initialize activation manager
-        self.activation_manager.initialize(num_tokens)
-
-        return input_ids
-
-    def forward(self, extra_input_ids: Optional[torch.Tensor] = None,
-               attention_mask: Optional[torch.Tensor] = None):
-        """
-        Forward pass using the optimized activations.
-
-        Args:
-            extra_input_ids: Optional continuation token IDs.
-            attention_mask: Optional attention mask.
-
-        Returns:
-            Model outputs.
-
-        Raises:
-            UninitializedError: If not properly initialized.
-        """
-        if not self.optimizer:
-            raise UninitializedError(
-                "Optimizer not initialized. Load a model first."
-            )
-
-        return self.optimizer._forward_with_hooks(extra_input_ids, attention_mask)
-
-    def optimize(self, target_text: str,
-                context_text: Optional[str] = None,
-                learning_rate: Optional[float] = None,
-                num_steps: Optional[int] = None,
-                verbose: bool = True) -> Dict[str, Any]:
-        """
-        Optimize activations to generate target text.
+        Optimize soft prompts to generate target text.
 
         Args:
             target_text: Text to optimize towards.
-            context_text: Optional context for soft prompt training (improves generation).
+            context_text: Context to append after soft prompts (RECOMMENDED).
+                         Without context, soft prompts may not generate meaningful output.
             learning_rate: Learning rate for optimization.
             num_steps: Number of optimization steps.
             verbose: Whether to print progress.
@@ -324,65 +163,44 @@ class OptimizablePromptEmbeddings(nn.Module):
         Returns:
             Dictionary with optimization results.
 
-        Raises:
-            UninitializedError: If not properly initialized.
+        Example:
+            >>> embeddings.optimize(
+            ...     target_text=" is the capital of France",
+            ...     context_text="Paris",
+            ...     learning_rate=0.05,
+            ...     num_steps=100
+            ... )
         """
-        if self.use_soft_prompts and self.soft_prompt_optimizer:
-            # Use soft prompt optimization (with optional context)
-            return self.soft_prompt_optimizer.optimize(
-                target_text,
-                context_text,
-                learning_rate or self.config.learning_rate,
-                num_steps or 100,
-                verbose
-            )
-        elif self.optimizer:
-            # Use traditional hook-based optimization (ignores context)
-            return self.optimizer.optimize(
-                target_text, learning_rate, num_steps, verbose
-            )
-        else:
+        if not self.soft_prompt_optimizer:
             raise UninitializedError(
-                "No optimizer available. Load a model and optionally enable soft prompts."
+                "Soft prompts not enabled. Call enable_soft_prompts() first."
             )
 
-    def to_text(self, method: str = "cosine") -> str:
+        if not context_text:
+            print("⚠️  Warning: Optimizing without context may not produce meaningful results.")
+            print("   Consider providing context_text for better generation.")
+
+        return self.soft_prompt_optimizer.optimize(
+            target_text,
+            context_text,
+            learning_rate or self.config.learning_rate,
+            num_steps or 100,
+            verbose
+        )
+
+    def generate(
+        self,
+        input_text: Optional[str] = None,
+        max_new_tokens: int = 50,
+        temperature: float = 0.7,
+        top_p: float = 0.9,
+        do_sample: bool = True
+    ) -> str:
         """
-        Convert activations to text using specified method.
+        Generate text using optimized soft prompts.
 
         Args:
-            method: Decoding method. Options:
-                - "cosine": Find closest tokens using cosine similarity with embedding matrix (default)
-                - "argmax": Use LM head to predict next tokens (not for reconstruction)
-
-        Returns:
-            Decoded text.
-
-        Raises:
-            UninitializedError: If not properly initialized.
-        """
-        if self.use_soft_prompts and self.soft_prompt_optimizer:
-            # Decode soft prompts
-            return self.soft_prompt_optimizer.decode_soft_prompt()
-        elif self.model_adapter and self.tokenizer:
-            # Decode traditional activations
-            decoder = create_decoder(
-                method, self.activation_manager, self.model_adapter, self.tokenizer
-            )
-            return decoder.decode()
-        else:
-            raise UninitializedError(
-                "Model adapter or tokenizer not initialized."
-            )
-
-    def generate(self, max_new_tokens: int = 50,
-                temperature: float = 0.7,
-                top_p: float = 0.9,
-                do_sample: bool = True) -> str:
-        """
-        Generate text using the optimized activations.
-
-        Args:
+            input_text: Optional input text to append after soft prompts.
             max_new_tokens: Maximum number of tokens to generate.
             temperature: Sampling temperature.
             top_p: Nucleus sampling parameter.
@@ -390,125 +208,110 @@ class OptimizablePromptEmbeddings(nn.Module):
 
         Returns:
             Generated text string.
-
-        Raises:
-            UninitializedError: If optimizer not initialized.
         """
-        if self.use_soft_prompts and self.soft_prompt_optimizer:
-            return self.soft_prompt_optimizer.generate(
-                max_new_tokens=max_new_tokens,
-                temperature=temperature,
-                top_p=top_p,
-                do_sample=do_sample
+        if not self.soft_prompt_optimizer:
+            raise UninitializedError(
+                "Soft prompts not enabled. Call enable_soft_prompts() first."
             )
-        elif self.optimizer:
-            return self.optimizer.generate(
+
+        # If input text provided, use it as context
+        if input_text:
+            input_ids = self.tokenizer(
+                input_text,
+                return_tensors="pt",
+                add_special_tokens=False
+            )["input_ids"].to(self.config.device)
+
+            # Forward with soft prompts + input
+            outputs = self.soft_prompt_optimizer.forward(input_ids=input_ids)
+
+            # Generate from combined embeddings
+            generated_ids = self.model.generate(
+                inputs_embeds=outputs.hidden_states[-1],
                 max_new_tokens=max_new_tokens,
                 temperature=temperature,
                 top_p=top_p,
-                do_sample=do_sample
+                do_sample=do_sample,
+                pad_token_id=self.tokenizer.pad_token_id or self.tokenizer.eos_token_id,
+            )
+
+            # When using inputs_embeds, generate returns only new tokens
+            # Not the input positions, so we decode everything
+            text = self.tokenizer.decode(
+                generated_ids[0],
+                skip_special_tokens=True
             )
         else:
-            raise UninitializedError(
-                "No optimizer available. Load a model and optionally enable soft prompts."
+            # Use the standard generate method
+            text = self.soft_prompt_optimizer.generate(
+                max_new_tokens=max_new_tokens,
+                temperature=temperature,
+                top_p=top_p,
+                do_sample=do_sample
             )
 
-    def clone(self) -> "OptimizablePromptEmbeddings":
-        """
-        Create a deep copy of this instance.
-
-        Returns:
-            Cloned instance.
-        """
-        new_config = PromptOptimizationConfig.deserialize(self.config.serialize())
-        new_instance = OptimizablePromptEmbeddings(new_config)
-
-        # Clone activation manager
-        new_instance.activation_manager = self.activation_manager.clone()
-
-        # Share model components (they're not modified)
-        new_instance.model = self.model
-        new_instance.tokenizer = self.tokenizer
-        new_instance.model_adapter = self.model_adapter
-
-        # Re-initialize components with new activation manager
-        if new_instance.model and new_instance.tokenizer:
-            new_instance._initialize_components()
-
-        return new_instance
+        return text
 
     def save(self, path: str) -> None:
         """
-        Save activations and configuration to file.
+        Save soft prompts to file.
 
         Args:
-            path: Path to save to.
+            path: Path to save file.
         """
-        state_dict = {
-            "config": self.config.serialize(),
-            "activation_manager": self.activation_manager.serialize(),
+        if not self.soft_prompt_optimizer:
+            raise UninitializedError("No soft prompts to save.")
+
+        state = {
+            'config': self.config.__dict__,
+            'num_tokens': self.soft_prompt_optimizer.num_tokens,
+            'soft_embeddings': self.soft_prompt_optimizer.soft_embeddings.detach().cpu(),
+            'model_name': self.config.model_name
         }
-        torch.save(state_dict, path)
+
+        torch.save(state, path)
 
     @classmethod
-    def load(cls, path: str,
-            device: Optional[torch.device] = None) -> "OptimizablePromptEmbeddings":
+    def load(cls, path: str, device: Optional[torch.device] = None) -> "OptimizablePromptEmbeddings":
         """
-        Load from saved file.
+        Load soft prompts from file.
 
         Args:
-            path: Path to load from.
+            path: Path to saved file.
             device: Device to load to.
 
         Returns:
             Loaded instance.
         """
-        state_dict = torch.load(path, map_location=device)
+        state = torch.load(path, map_location='cpu', weights_only=False)
 
-        # Load configuration
-        config_dict = state_dict["config"]
-        if device:
-            config_dict["device"] = device
-        config = PromptOptimizationConfig.deserialize(config_dict)
+        # Create config
+        config = PromptOptimizationConfig(**state['config'])
+        if device is not None:
+            config.device = device
 
         # Create instance
         instance = cls(config)
 
-        # Load activation manager
-        instance.activation_manager = ActivationManager.deserialize(
-            state_dict["activation_manager"]
-        )
-
-        # Load model if not dummy
-        if config.model_type != ModelType.DUMMY:
-            instance._load_model_and_tokenizer()
-            instance._initialize_components()
+        # Enable soft prompts with saved embeddings
+        instance.enable_soft_prompts(num_tokens=state['num_tokens'])
+        instance.soft_prompt_optimizer.soft_embeddings.data = state['soft_embeddings'].to(config.device)
 
         return instance
 
-    @property
-    def hidden_size(self) -> int:
-        """Get hidden size from config."""
-        return self.config.hidden_size
+    def get_soft_embeddings(self) -> Optional[torch.Tensor]:
+        """Get the current soft prompt embeddings."""
+        if self.soft_prompt_optimizer:
+            return self.soft_prompt_optimizer.get_soft_embeddings()
+        return None
 
-    @property
-    def num_layers(self) -> int:
-        """Get number of layers from config."""
-        return self.config.num_layers
-
-    @property
-    def num_tokens(self) -> Optional[int]:
-        """Get number of tokens from activation manager."""
-        return self.activation_manager.num_tokens
-
-    @property
-    def device(self) -> torch.device:
-        """Get device from config."""
-        return self.config.device
-
-    @property
-    def activations(self) -> Optional[nn.ParameterList]:
-        """Get activations from manager."""
-        if self.activation_manager.state == ActivationState.UNINITIALIZED:
-            return None
-        return self.activation_manager.get_all_activations()
+    def __repr__(self) -> str:
+        """String representation."""
+        parts = [f"OptimizablePromptEmbeddings("]
+        if self.config.model_name:
+            parts.append(f"  model='{self.config.model_name}'")
+        if self.soft_prompt_optimizer:
+            parts.append(f"  soft_prompts={self.soft_prompt_optimizer.num_tokens} tokens")
+        parts.append(f"  device={self.config.device}")
+        parts.append(")")
+        return "\n".join(parts)

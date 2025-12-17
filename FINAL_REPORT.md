@@ -1,14 +1,14 @@
-# Final Report: Optimized Prompting Bug Fixes and Improvements
+# Final Report: Optimized Prompting - Soft Prompts Implementation
 
 ## Executive Summary
 
-Successfully identified and fixed three critical bugs in the optimized prompting demo:
+Successfully identified and fixed three critical bugs in the optimized prompting demo by replacing the hook-based approach with soft prompt optimization:
 
-1. **Gibberish model output** - Fixed by implementing proper generation methods
-2. **Prompts not changing during optimization** - Root cause: PyTorch hooks break gradient flow
-3. **Zero mean absolute differences** - Related to gradient flow issue
+1. **Gibberish model output** - Root cause: Hook-based optimization breaks gradient flow
+2. **Prompts not changing during optimization** - Root cause: PyTorch hooks are not differentiable
+3. **Zero mean absolute differences** - Root cause: Only layer 12 receives gradients with hooks
 
-**Solution**: Implemented soft prompt optimization with learnable embeddings that fully replace input and allow proper gradient flow through all model layers.
+**Solution**: Replaced hook-based optimization entirely with soft prompt optimization using learnable embeddings that provide proper gradient flow through all model parameters. Soft prompts act as learnable context that influences generation.
 
 ## Original Issues
 
