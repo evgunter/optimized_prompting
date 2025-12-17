@@ -22,16 +22,7 @@
 - Dummy mode for testing without GPU/models
 - Interactive plotting with Plotly
 
-## Architecture Improvements (Refactored)
-
-- **Separation of Concerns**: Split monolithic class into focused components
-- **Error Handling**: Custom exception hierarchy (`ActivationError`, `OptimizationError`, etc.)
-- **State Management**: Explicit state tracking with `ActivationState` enum
-- **Testing**: Comprehensive test coverage for all major components
-- **Dead Code Removal**: Removed obsolete `prompt_activations.py` module
-
 ## Open Questions
 
 - Does activation optimization meaningfully improve outputs? (inconclusive)
 - Can derived text prompts transfer to other models? (untested)
-- Note: Argmax decoding was removed as it predicts next tokens rather than decoding current activations
