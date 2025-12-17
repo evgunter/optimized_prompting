@@ -135,11 +135,8 @@ class PromptOptimizer:
                         hidden_states = output
 
                     # Get custom activations for this layer
-                    try:
-                        custom_activations = self.activation_manager.get_layer_activation(idx)
-                    except IndexError:
-                        # No activations for this layer, pass through
-                        return output
+                    # This should always succeed if the model and activations are configured correctly
+                    custom_activations = self.activation_manager.get_layer_activation(idx)
 
                     # Inject custom activations
                     batch_size = hidden_states.shape[0]

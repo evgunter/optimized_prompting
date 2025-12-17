@@ -14,7 +14,7 @@ from .activation_manager import ActivationManager, ActivationState
 from .config import PromptOptimizationConfig
 from .model_adapters import ModelAdapter, create_model_adapter, ModelType
 from .prompt_optimizer import PromptOptimizer
-from .text_decoder import TextDecoder
+from .text_decoder import TextDecoder, ArgmaxDecoder, create_decoder
 from .exceptions import (
     InitializationError,
     ModelLoadingError,
@@ -194,7 +194,7 @@ class OptimizablePromptEmbeddings(nn.Module):
             self.tokenizer = AutoTokenizer.from_pretrained(self.config.model_name)
             self.model = AutoModelForCausalLM.from_pretrained(
                 self.config.model_name,
-                torch_dtype=self.config.dtype,
+                dtype=self.config.dtype,
                 device_map=self.config.device,
             )
             self.model.eval()
@@ -213,7 +213,7 @@ class OptimizablePromptEmbeddings(nn.Module):
     def _initialize_components(self) -> None:
         """Initialize decoder and optimizer components."""
         if self.model_adapter and self.tokenizer:
-            self.decoder = TextDecoder(
+            self.decoder = ArgmaxDecoder(
                 self.activation_manager,
                 self.model_adapter,
                 self.tokenizer,
@@ -307,29 +307,14 @@ class OptimizablePromptEmbeddings(nn.Module):
             target_text, learning_rate, num_steps, verbose
         )
 
-    def argmax_decode(self) -> str:
+    def to_text(self, method: str = "cosine") -> str:
         """
-        Decode activations to text using argmax.
-
-        Returns:
-            Decoded text.
-
-        Raises:
-            UninitializedError: If not properly initialized.
-        """
-        if not self.decoder:
-            raise UninitializedError(
-                "Decoder not initialized. Load a model first."
-            )
-
-        return self.decoder.argmax_decode()
-
-    def to_text(self, method: str = "argmax") -> str:
-        """
-        Convert activations to text.
+        Convert activations to text using specified method.
 
         Args:
-            method: Decoding method to use.
+            method: Decoding method. Options:
+                - "cosine": Find closest tokens using cosine similarity with embedding matrix (default)
+                - "argmax": Use LM head to predict next tokens (not for reconstruction)
 
         Returns:
             Decoded text.
@@ -337,12 +322,15 @@ class OptimizablePromptEmbeddings(nn.Module):
         Raises:
             UninitializedError: If not properly initialized.
         """
-        if not self.decoder:
+        if not self.model_adapter or not self.tokenizer:
             raise UninitializedError(
-                "Decoder not initialized. Load a model first."
+                "Model adapter or tokenizer not initialized."
             )
 
-        return self.decoder.to_text(method=method)
+        decoder = create_decoder(
+            method, self.activation_manager, self.model_adapter, self.tokenizer
+        )
+        return decoder.decode()
 
     def clone(self) -> "OptimizablePromptEmbeddings":
         """
@@ -351,7 +339,7 @@ class OptimizablePromptEmbeddings(nn.Module):
         Returns:
             Cloned instance.
         """
-        new_config = PromptOptimizationConfig.from_dict(self.config.to_dict())
+        new_config = PromptOptimizationConfig.deserialize(self.config.serialize())
         new_instance = OptimizablePromptEmbeddings(new_config)
 
         # Clone activation manager
@@ -374,18 +362,12 @@ class OptimizablePromptEmbeddings(nn.Module):
 
         Args:
             path: Path to save to.
-
-        Raises:
-            SerializationError: If saving fails.
         """
-        try:
-            state_dict = {
-                "config": self.config.to_dict(),
-                "activation_manager": self.activation_manager.to_dict(),
-            }
-            torch.save(state_dict, path)
-        except Exception as e:
-            raise SerializationError(f"Failed to save to {path}: {e}")
+        state_dict = {
+            "config": self.config.serialize(),
+            "activation_manager": self.activation_manager.serialize(),
+        }
+        torch.save(state_dict, path)
 
     @classmethod
     def load(cls, path: str,
@@ -399,38 +381,30 @@ class OptimizablePromptEmbeddings(nn.Module):
 
         Returns:
             Loaded instance.
-
-        Raises:
-            SerializationError: If loading fails.
         """
-        try:
-            state_dict = torch.load(path, map_location=device)
+        state_dict = torch.load(path, map_location=device)
 
-            # Load configuration
-            config_dict = state_dict["config"]
-            if device:
-                config_dict["device"] = device
-            config = PromptOptimizationConfig.from_dict(config_dict)
+        # Load configuration
+        config_dict = state_dict["config"]
+        if device:
+            config_dict["device"] = device
+        config = PromptOptimizationConfig.deserialize(config_dict)
 
-            # Create instance
-            instance = cls(config)
+        # Create instance
+        instance = cls(config)
 
-            # Load activation manager
-            instance.activation_manager = ActivationManager.from_dict(
-                state_dict["activation_manager"]
-            )
+        # Load activation manager
+        instance.activation_manager = ActivationManager.deserialize(
+            state_dict["activation_manager"]
+        )
 
-            # Load model if not dummy
-            if config.model_type != ModelType.DUMMY:
-                instance._load_model_and_tokenizer()
-                instance._initialize_components()
+        # Load model if not dummy
+        if config.model_type != ModelType.DUMMY:
+            instance._load_model_and_tokenizer()
+            instance._initialize_components()
 
-            return instance
+        return instance
 
-        except Exception as e:
-            raise SerializationError(f"Failed to load from {path}: {e}")
-
-    # Compatibility properties for backward compatibility
     @property
     def hidden_size(self) -> int:
         """Get hidden size from config."""

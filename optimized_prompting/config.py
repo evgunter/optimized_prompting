@@ -1,26 +1,32 @@
 """
 Configuration classes for optimized prompting.
 
-This module provides configuration dataclasses for managing
-initialization parameters and settings.
+This module provides Pydantic models for managing initialization
+parameters and settings with automatic validation and serialization.
 """
 
-from dataclasses import dataclass, field
-from typing import Optional
+from typing import Optional, Any
 import torch
+from pydantic import BaseModel, field_validator, model_validator, ConfigDict
 from transformers import AutoConfig
 
 from .model_adapters import ModelType, detect_model_type
 
 
-@dataclass
-class PromptOptimizationConfig:
-    """
-    Configuration for prompt optimization.
+class TorchDeviceType:
+    """Custom type for torch.device serialization."""
+    pass
 
-    This class encapsulates all the parameters needed to initialize
-    and configure the prompt optimization system.
-    """
+
+class TorchDtypeType:
+    """Custom type for torch.dtype serialization."""
+    pass
+
+
+class PromptOptimizationConfig(BaseModel):
+    """Configuration for prompt optimization."""
+
+    model_config = ConfigDict(arbitrary_types_allowed=True)
 
     model_name: str
     model_type: Optional[ModelType] = None
@@ -33,8 +39,9 @@ class PromptOptimizationConfig:
     learning_rate: float = 0.01
     vocab_size: int = 1000  # For dummy models
 
-    def __post_init__(self):
-        """Validate and auto-populate configuration after initialization."""
+    @model_validator(mode="after")
+    def auto_populate_fields(self) -> "PromptOptimizationConfig":
+        """Auto-populate device, model_type, hidden_size, and num_layers."""
         # Auto-detect device if not specified
         if self.device is None:
             self.device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
@@ -46,24 +53,18 @@ class PromptOptimizationConfig:
         # For real models, auto-detect hidden_size and num_layers if not specified
         if self.model_type != ModelType.DUMMY:
             if self.hidden_size is None or self.num_layers is None:
-                try:
-                    config = AutoConfig.from_pretrained(self.model_name)
-                    if self.hidden_size is None:
-                        self.hidden_size = config.hidden_size
-                    if self.num_layers is None:
-                        # Handle different config attribute names
-                        if hasattr(config, "num_hidden_layers"):
-                            self.num_layers = config.num_hidden_layers
-                        elif hasattr(config, "n_layer"):
-                            self.num_layers = config.n_layer
-                        else:
-                            raise ValueError(
-                                f"Cannot determine number of layers from config for {self.model_name}"
-                            )
-                except Exception as e:
-                    raise ValueError(
-                        f"Failed to auto-detect model configuration for {self.model_name}: {e}"
-                    )
+                config = AutoConfig.from_pretrained(self.model_name)
+                if self.hidden_size is None:
+                    self.hidden_size = config.hidden_size
+                if self.num_layers is None:
+                    if hasattr(config, "num_hidden_layers"):
+                        self.num_layers = config.num_hidden_layers
+                    elif hasattr(config, "n_layer"):
+                        self.num_layers = config.n_layer
+                    else:
+                        raise ValueError(
+                            f"Cannot determine number of layers from config for {self.model_name}"
+                        )
         else:
             # For dummy models, use defaults if not specified
             if self.hidden_size is None:
@@ -71,31 +72,16 @@ class PromptOptimizationConfig:
             if self.num_layers is None:
                 self.num_layers = 4
 
+        return self
+
     @classmethod
     def from_model_name(cls, model_name: str, **kwargs) -> "PromptOptimizationConfig":
-        """
-        Factory method to create config from model name.
-
-        Args:
-            model_name: Name or path of the model.
-            **kwargs: Additional configuration parameters.
-
-        Returns:
-            PromptOptimizationConfig instance.
-        """
+        """Factory method to create config from model name."""
         return cls(model_name=model_name, **kwargs)
 
     @classmethod
     def dummy_config(cls, **kwargs) -> "PromptOptimizationConfig":
-        """
-        Factory method to create a dummy configuration for testing.
-
-        Args:
-            **kwargs: Optional configuration overrides.
-
-        Returns:
-            PromptOptimizationConfig instance configured for dummy model.
-        """
+        """Factory method to create a dummy configuration for testing."""
         defaults = {
             "model_name": "dummy",
             "model_type": ModelType.DUMMY,
@@ -106,13 +92,8 @@ class PromptOptimizationConfig:
         defaults.update(kwargs)
         return cls(**defaults)
 
-    def to_dict(self) -> dict:
-        """
-        Convert configuration to dictionary.
-
-        Returns:
-            Dictionary representation of the configuration.
-        """
+    def serialize(self) -> dict:
+        """Serialize config to a dictionary suitable for saving."""
         return {
             "model_name": self.model_name,
             "model_type": self.model_type.value if self.model_type else None,
@@ -127,31 +108,22 @@ class PromptOptimizationConfig:
         }
 
     @classmethod
-    def from_dict(cls, config_dict: dict) -> "PromptOptimizationConfig":
-        """
-        Create configuration from dictionary.
+    def deserialize(cls, data: dict) -> "PromptOptimizationConfig":
+        """Deserialize config from a dictionary."""
+        # Convert string representations back to proper types
+        if "model_type" in data and data["model_type"]:
+            data["model_type"] = ModelType(data["model_type"])
 
-        Args:
-            config_dict: Dictionary with configuration parameters.
+        if "device" in data and data["device"]:
+            data["device"] = torch.device(data["device"])
 
-        Returns:
-            PromptOptimizationConfig instance.
-        """
-        # Handle special conversions
-        if "model_type" in config_dict and config_dict["model_type"]:
-            config_dict["model_type"] = ModelType(config_dict["model_type"])
+        if "dtype" in data and isinstance(data["dtype"], str):
+            dtype_map = {
+                "torch.float16": torch.float16,
+                "torch.float32": torch.float32,
+                "torch.float64": torch.float64,
+                "torch.bfloat16": torch.bfloat16,
+            }
+            data["dtype"] = dtype_map.get(data["dtype"], torch.float32)
 
-        if "device" in config_dict and config_dict["device"]:
-            config_dict["device"] = torch.device(config_dict["device"])
-
-        if "dtype" in config_dict:
-            dtype_str = config_dict["dtype"]
-            if dtype_str == "torch.float16":
-                config_dict["dtype"] = torch.float16
-            elif dtype_str == "torch.float32":
-                config_dict["dtype"] = torch.float32
-            elif dtype_str == "torch.float64":
-                config_dict["dtype"] = torch.float64
-            # Add more dtype conversions as needed
-
-        return cls(**config_dict)
+        return cls(**data)

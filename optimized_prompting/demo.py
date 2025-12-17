@@ -11,11 +11,11 @@ import os
 import sys
 
 try:
-    import matplotlib.pyplot as plt
+    import plotly.graph_objects as go
 
-    USE_MATPLOTLIB = True
+    USE_PLOTLY = True
 except ImportError:
-    USE_MATPLOTLIB = False
+    USE_PLOTLY = False
 
 
 import torch
@@ -57,7 +57,7 @@ def create_activations_and_model(args, device, prompt_text):
             tokenizer = AutoTokenizer.from_pretrained(model_name)
             model = AutoModelForCausalLM.from_pretrained(
                 model_name,
-                torch_dtype=(
+                dtype=(
                     torch.float16 if torch.cuda.is_available() else torch.float32
                 ),
                 device_map=device,
@@ -166,7 +166,7 @@ def optimize_activations(
 
         DEMO_GENERATIONS = True
         if DEMO_GENERATIONS:
-            decoded_optimized = optimized_activations.argmax_decode()
+            decoded_optimized = optimized_activations.to_text(method="cosine")
             print(f"\nargmax input at step {step}: '{decoded_optimized}'")
 
             # TODO: this would really be ideal with a diffusion model...
@@ -243,19 +243,25 @@ def optimize_activations(
 
 def save_loss_plot(losses, target_text, cache_dir):
     """Save a plot of the optimization loss curve."""
-    if USE_MATPLOTLIB:
-        plt.figure(figsize=(10, 5))
-        plt.plot(losses)
-        plt.title(f"Loss during optimization for '{target_text}'")
-        plt.xlabel("Step")
-        plt.ylabel("Loss")
-        plt.grid(True)
-        loss_plot_path = os.path.join(cache_dir, "optimization_loss.png")
-        plt.savefig(loss_plot_path)
-        plt.close()
+    if USE_PLOTLY:
+        fig = go.Figure()
+        fig.add_trace(go.Scatter(
+            y=losses,
+            mode='lines',
+            name='Loss'
+        ))
+        fig.update_layout(
+            title=f"Loss during optimization for '{target_text}'",
+            xaxis_title="Step",
+            yaxis_title="Loss",
+            width=1000,
+            height=500,
+        )
+        loss_plot_path = os.path.join(cache_dir, "optimization_loss.html")
+        fig.write_html(loss_plot_path)
         print(f"\nLoss curve saved to {loss_plot_path}")
     else:
-        print("\nMatplotlib not available. Skipping loss curve visualization.")
+        print("\nPlotly not available. Skipping loss curve visualization.")
 
 
 def generate_and_evaluate_text(
@@ -461,19 +467,19 @@ def main():
     # Compare activations
     compare_activations(activations, optimized_activations)
 
-    # Demonstrate argmax decoding (only for real models)
+    # Demonstrate cosine similarity decoding (only for real models)
     if args.use_real_model:
-        optimized_decoded = optimized_activations.argmax_decode()
+        optimized_decoded = optimized_activations.to_text(method="cosine")
     else:
         optimized_decoded = None
 
-    # New step: Feed argmax decoded text back through the model
-    print("\n8. Feeding argmax decoded text back through the model")
+    # New step: Feed cosine decoded text back through the model
+    print("\n8. Feeding cosine decoded text back through the model")
 
     if args.use_real_model and model is not None and optimized_decoded is not None:
-        print("\nProcessing argmax decoded text through the model...")
+        print("\nProcessing cosine decoded text through the model...")
 
-        # Tokenize the argmax decoded text
+        # Tokenize the cosine decoded text
         optimized_inputs = tokenizer(optimized_decoded, return_tensors="pt").to(device)
         optimized_input_ids = optimized_inputs["input_ids"]
 
@@ -481,7 +487,7 @@ def main():
         with torch.no_grad():
 
             # Generate some continuation from the decoded optimized text
-            print("\nGenerating continuation from argmax decoded text...")
+            print("\nGenerating continuation from cosine decoded text...")
             generated = model.generate(
                 input_ids=optimized_input_ids,
                 attention_mask=optimized_inputs["attention_mask"],
@@ -499,10 +505,10 @@ def main():
 
     elif args.use_dummy:
         print(
-            "\nUsing dummy model - feeding argmax decoded text back would work similarly with a real model"
+            "\nUsing dummy model - feeding cosine decoded text back would work similarly with a real model"
         )
         print(
-            "This step helps verify how well the argmax decoding preserves the original semantics."
+            "This step helps verify how well the cosine similarity decoding preserves the original semantics."
         )
 
     # Save the optimized activations
@@ -524,10 +530,10 @@ Summary of implemented features:
 2. ✓ Save and load activations to/from files  
 3. ✓ Clone activations for independent manipulation
 4. ✓ Optimize activations using gradient descent
-5. ✓ Argmax decoding from activations back to text
+5. ✓ Cosine similarity decoding from activations back to text
 
 Next steps:
-1. Improve the argmax decoder with better handling of model architectures
+1. Improve decoding methods with additional strategies
 2. Implement more sophisticated decoding methods (beam search, nucleus sampling)
 3. Experiment with different target texts and optimization parameters
 """

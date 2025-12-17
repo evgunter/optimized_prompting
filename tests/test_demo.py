@@ -10,9 +10,9 @@ from unittest.mock import patch
 
 import pytest
 import torch
-from optimized_prompting import OptimizablePromptEmbeddings
+from optimized_prompting import OptimizablePromptEmbeddings, PromptOptimizationConfig
 from optimized_prompting.demo import (
-    USE_MATPLOTLIB,
+    USE_PLOTLY,
     create_argument_parser,
     save_and_load_activations,
     compare_activations,
@@ -29,6 +29,17 @@ def skip_if_offline(e):
         pytest.skip(f"Test failed, possibly because of no internet: {e}")
     else:
         raise e
+
+
+def create_dummy_activations(hidden_size=64, num_layers=2, num_tokens=10, device=None):
+    """Helper to create dummy activations with the new API."""
+    config = PromptOptimizationConfig.dummy_config(
+        hidden_size=hidden_size,
+        num_layers=num_layers,
+        num_tokens=num_tokens,
+        device=device or torch.device("cpu"),
+    )
+    return OptimizablePromptEmbeddings.from_config(config, initialize_random=True)
 
 
 @pytest.fixture
@@ -75,9 +86,7 @@ def test_create_argument_parser():
 def test_save_and_load_activations(temp_dir):
     """Test saving activations to file."""
     # Create dummy activations
-    activations = OptimizablePromptEmbeddings(
-        hidden_size=16, num_layers=2, num_tokens=10, device=torch.device("cpu")
-    )
+    activations = create_dummy_activations(hidden_size=16, num_layers=2, num_tokens=10)
 
     # Save activations
     save_path = save_and_load_activations(activations, temp_dir)
@@ -95,7 +104,7 @@ def test_save_and_load_activations(temp_dir):
 def test_compare_activations(capsys):
     """Test comparing original and optimized activations."""
     # Create two sets of activations
-    original = OptimizablePromptEmbeddings(hidden_size=64, num_layers=2, num_tokens=10)
+    original = create_dummy_activations(hidden_size=64, num_layers=2, num_tokens=10)
     optimized = original.clone()
 
     # Add some noise to optimized activations
@@ -124,9 +133,7 @@ def test_compare_activations(capsys):
 def test_simulate_dummy_optimization():
     """Test dummy optimization simulation."""
     # Create activations
-    activations = OptimizablePromptEmbeddings(
-        hidden_size=64, num_layers=2, num_tokens=10, device=torch.device("cpu")
-    )
+    activations = create_dummy_activations(hidden_size=64, num_layers=2, num_tokens=10)
 
     # Store original values
     original_values = [act.clone() for act in activations.activations]
@@ -145,38 +152,38 @@ def test_simulate_dummy_optimization():
         ), f"Layer {i} was modified too much"  # Should be small changes
 
 
-def test_save_loss_plot_without_matplotlib(temp_dir, capsys):
-    """Test loss plot saving when matplotlib is not available."""
+def test_save_loss_plot_without_plotly(temp_dir, capsys):
+    """Test loss plot saving when plotly is not available."""
     losses = [10.0, 8.5, 7.2, 6.1, 5.5, 5.2, 5.0, 4.9, 4.8, 4.7]
 
-    # set USE_MATPLOTLIB to False for this test only
-    with patch("optimized_prompting.demo.USE_MATPLOTLIB", False):
+    # set USE_PLOTLY to False for this test only
+    with patch("optimized_prompting.demo.USE_PLOTLY", False):
         save_loss_plot(losses, "Test Target", temp_dir)
 
         captured = capsys.readouterr()
-        assert "Matplotlib not available" in captured.out
+        assert "Plotly not available" in captured.out
 
 
-def test_save_loss_plot_with_matplotlib(temp_dir):
-    """Test loss plot saving when matplotlib is available."""
+def test_save_loss_plot_with_plotly(temp_dir):
+    """Test loss plot saving when plotly is available."""
     losses = [10.0, 8.5, 7.2, 6.1, 5.5, 5.2, 5.0, 4.9, 4.8, 4.7]
 
-    if USE_MATPLOTLIB:
+    if USE_PLOTLY:
 
-        # matplotlib is available, test normal operation
+        # plotly is available, test normal operation
         save_loss_plot(losses, "Test Target", temp_dir)
 
-        # Check that plot file was created
-        plot_path = os.path.join(temp_dir, "optimization_loss.png")
+        # Check that plot file was created (now .html instead of .png)
+        plot_path = os.path.join(temp_dir, "optimization_loss.html")
         assert os.path.exists(plot_path)
     else:
-        # Skip this test if matplotlib is not installed
-        pytest.skip("matplotlib not available")
+        # Skip this test if plotly is not installed
+        pytest.skip("plotly not available")
 
 
 def test_activations_clone():
     """Test that cloning activations creates independent copies."""
-    original = OptimizablePromptEmbeddings(hidden_size=64, num_layers=2, num_tokens=10)
+    original = create_dummy_activations(hidden_size=64, num_layers=2, num_tokens=10)
 
     # Clone the activations
     cloned = original.clone()
@@ -198,7 +205,7 @@ def test_activation_shapes():
     num_layers = 4
     num_tokens = 20
 
-    activations = OptimizablePromptEmbeddings(
+    activations = create_dummy_activations(
         hidden_size=hidden_size, num_layers=num_layers, num_tokens=num_tokens
     )
 
@@ -217,7 +224,7 @@ def test_activation_shapes():
 def test_device_placement_cpu():
     """Test that activations are placed on correct device."""
     # Test CPU device
-    cpu_activations = OptimizablePromptEmbeddings(
+    cpu_activations = create_dummy_activations(
         hidden_size=64, num_layers=2, num_tokens=10, device=torch.device("cpu")
     )
 
@@ -230,7 +237,7 @@ def test_device_placement_cuda():
     # Test CUDA device if available
     if torch.cuda.is_available():
         cuda_device = torch.device("cuda")
-        cuda_activations = OptimizablePromptEmbeddings(
+        cuda_activations = create_dummy_activations(
             hidden_size=64, num_layers=2, num_tokens=10, device=cuda_device
         )
 
@@ -240,8 +247,13 @@ def test_device_placement_cuda():
         pytest.skip("CUDA not available")
 
 
-def test_argmax_round_trip():
-    """Test that argmax decoding correctly reconstructs text from embeddings."""
+def test_cosine_similarity_round_trip():
+    """Test that cosine similarity decoding correctly reconstructs text from embeddings.
+
+    Note: We use cosine similarity (not argmax via LM head) for round-trip because
+    the LM head predicts *next* tokens, not the current tokens. Cosine similarity
+    with the embedding matrix correctly reconstructs the original tokens.
+    """
     # Test texts of varying lengths
     test_texts = [
         "Hello world",
@@ -259,19 +271,13 @@ def test_argmax_round_trip():
                 test_text, model_name=model_name, dtype=torch.float32
             )
 
-            # Decode back to text using argmax
-            decoded_text_old = embeddings_obj.argmax_decode_old()
-            decoded_text = embeddings_obj.argmax_decode()
-
-            assert decoded_text == decoded_text_old, (
-                f"Argmax round trip failed for '{test_text}': "
-                f"got '{decoded_text}' instead of '{decoded_text_old}'"
-            )
+            # Decode back to text using cosine similarity with embedding matrix
+            decoded_text = embeddings_obj.to_text(method="cosine")
 
             # The decoded text should match the original
             # Note: Some models may have slight differences in whitespace or special tokens
             assert decoded_text.strip() == test_text.strip(), (
-                f"Argmax round trip failed for '{test_text}': "
+                f"Cosine similarity round trip failed for '{test_text}': "
                 f"got '{decoded_text}' instead"
             )
 
@@ -297,7 +303,7 @@ def test_argmax_round_trip():
             )
 
         # Decode perturbed embeddings
-        perturbed_decoded = embeddings_obj.argmax_decode(model_name=model_name)
+        perturbed_decoded = embeddings_obj.to_text(method="cosine")
 
         # With small perturbation, we might get slightly different text
         # but it should still be similar (this is a weaker test)
@@ -309,9 +315,7 @@ def test_argmax_round_trip():
         with torch.no_grad():
             embeddings_obj.activations[0].data = original_embeddings
 
-        restored_decoded = embeddings_obj.argmax_decode(
-            model_name=model_name, device=torch.device("cpu")
-        )
+        restored_decoded = embeddings_obj.to_text(method="cosine")
 
         assert (
             restored_decoded.strip() == test_text.strip()

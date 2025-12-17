@@ -1,7 +1,6 @@
-# Import refactored OptimizablePromptEmbeddings from new module
-from .prompt_embeddings import OptimizablePromptEmbeddings
+"""Optimized prompting library for gradient-based prompt optimization."""
 
-# Import new refactored components
+from .prompt_embeddings import OptimizablePromptEmbeddings
 from .activation_manager import ActivationManager, ActivationState
 from .config import PromptOptimizationConfig
 from .exceptions import (
@@ -26,12 +25,10 @@ from .model_adapters import (
     detect_model_type,
 )
 from .prompt_optimizer import PromptOptimizer
-from .text_decoder import TextDecoder
+from .text_decoder import TextDecoder, ArgmaxDecoder, CosineSimilarityDecoder
 
 __all__ = [
-    # Main export
     "OptimizablePromptEmbeddings",
-    # New refactored components
     "ActivationManager",
     "ActivationState",
     "PromptOptimizationConfig",
@@ -39,9 +36,10 @@ __all__ = [
     "ModelAdapter",
     "PromptOptimizer",
     "TextDecoder",
+    "ArgmaxDecoder",
+    "CosineSimilarityDecoder",
     "create_model_adapter",
     "detect_model_type",
-    # Exceptions
     "OptimizedPromptingError",
     "InitializationError",
     "ActivationError",

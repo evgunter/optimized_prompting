@@ -1,11 +1,12 @@
 """
 Text decoding functionality for optimized prompts.
 
-This module provides functionality to decode optimized activation
-tensors back into text representations.
+This module provides abstract and concrete implementations for decoding
+optimized activation tensors back into text representations.
 """
 
-from typing import Optional
+from abc import ABC, abstractmethod
+from typing import Any
 import torch
 from einops import einsum
 
@@ -14,17 +15,16 @@ from .model_adapters import ModelAdapter
 from .exceptions import DecodingError, UninitializedError
 
 
-class TextDecoder:
+class TextDecoder(ABC):
     """
-    Handles decoding of activation tensors back to text.
+    Abstract base class for text decoders.
 
-    This class provides methods to convert optimized activation tensors
-    back into text tokens using various decoding strategies.
+    Decoders convert optimized activation tensors back into text tokens.
     """
 
     def __init__(self, activation_manager: ActivationManager,
                  model_adapter: ModelAdapter,
-                 tokenizer):
+                 tokenizer: Any):
         """
         Initialize the text decoder.
 
@@ -37,12 +37,32 @@ class TextDecoder:
         self.model_adapter = model_adapter
         self.tokenizer = tokenizer
 
-    def argmax_decode(self) -> str:
+    @abstractmethod
+    def decode(self) -> str:
+        """
+        Decode activations to text.
+
+        Returns:
+            Decoded text string.
+
+        Raises:
+            UninitializedError: If activations are not initialized.
+            DecodingError: If decoding fails.
+        """
+        pass
+
+
+class ArgmaxDecoder(TextDecoder):
+    """
+    Decodes activations using argmax over vocabulary logits.
+
+    Uses the language model head to compute logits from activations,
+    then takes the argmax to find the most likely tokens.
+    """
+
+    def decode(self) -> str:
         """
         Decode activations to text using argmax over vocabulary.
-
-        This method uses the language model head to compute logits
-        and then takes the argmax to find the most likely tokens.
 
         Returns:
             Decoded text string.
@@ -52,20 +72,14 @@ class TextDecoder:
             DecodingError: If decoding fails.
         """
         try:
-            # Get the embeddings (last layer activations)
-            embeddings = self.activation_manager.get_embeddings()
-
-            # Get the LM head from the model
             lm_head = self.model_adapter.get_lm_head()
             if lm_head is None:
                 raise DecodingError(
                     "Model does not have a language modeling head for decoding"
                 )
 
-            # Compute logits using the LM head
             with torch.no_grad():
                 # Use the last layer's activations for decoding
-                # TODO: Consider using activations from different layers
                 last_layer_idx = self.activation_manager.num_layers - 1
                 last_layer_activations = self.activation_manager.get_layer_activation(
                     last_layer_idx
@@ -86,15 +100,23 @@ class TextDecoder:
 
         except UninitializedError:
             raise
+        except DecodingError:
+            raise
         except Exception as e:
             raise DecodingError(f"Failed to decode activations: {e}")
 
-    def cosine_similarity_decode(self) -> str:
-        """
-        Decode activations using cosine similarity with embedding matrix.
 
-        This method finds the tokens whose embeddings are most similar
-        to the optimized activation vectors.
+class CosineSimilarityDecoder(TextDecoder):
+    """
+    Decodes activations using cosine similarity with embedding matrix.
+
+    Finds the tokens whose embeddings are most similar to the
+    optimized activation vectors.
+    """
+
+    def decode(self) -> str:
+        """
+        Decode activations using cosine similarity with embeddings.
 
         Returns:
             Decoded text string.
@@ -104,7 +126,6 @@ class TextDecoder:
             DecodingError: If decoding fails.
         """
         try:
-            # Get the embedding layer and extract weight matrix
             embedding_layer = self.model_adapter.get_embedding_layer()
             if not hasattr(embedding_layer, "weight"):
                 raise DecodingError(
@@ -125,6 +146,7 @@ class TextDecoder:
             )
 
             # Compute cosine similarity
+            # TODO: Consider using torch.matmul for potentially better performance
             similarities = einsum(
                 norm_learned_embeddings,
                 norm_token_embeddings,
@@ -143,62 +165,38 @@ class TextDecoder:
 
         except UninitializedError:
             raise
+        except DecodingError:
+            raise
         except Exception as e:
             raise DecodingError(f"Failed to decode using cosine similarity: {e}")
 
-    def to_text(self, method: str = "argmax") -> str:
-        """
-        Convert activations to text using specified method.
 
-        Args:
-            method: Decoding method to use ("argmax" or "cosine").
+def create_decoder(method: str, activation_manager: ActivationManager,
+                   model_adapter: ModelAdapter, tokenizer: Any) -> TextDecoder:
+    """
+    Factory function to create appropriate decoder based on method name.
 
-        Returns:
-            Decoded text string.
+    Args:
+        method: Decoding method ("argmax" or "cosine").
+        activation_manager: Manager containing the activations.
+        model_adapter: Adapter for the model architecture.
+        tokenizer: Tokenizer for text encoding/decoding.
 
-        Raises:
-            ValueError: If method is not recognized.
-            UninitializedError: If activations are not initialized.
-            DecodingError: If decoding fails.
-        """
-        if method == "argmax":
-            return self.argmax_decode()
-        elif method == "cosine":
-            return self.cosine_similarity_decode()
-        else:
-            raise ValueError(
-                f"Unknown decoding method: {method}. "
-                "Supported methods: 'argmax', 'cosine'"
-            )
+    Returns:
+        TextDecoder instance.
 
-    def decode_with_perturbation(self, noise_scale: float = 0.05,
-                                 method: str = "argmax") -> str:
-        """
-        Decode activations with added noise for robustness testing.
+    Raises:
+        ValueError: If method is not recognized.
+    """
+    decoders = {
+        "argmax": ArgmaxDecoder,
+        "cosine": CosineSimilarityDecoder,
+    }
 
-        Args:
-            noise_scale: Scale of random noise to add.
-            method: Decoding method to use.
-
-        Returns:
-            Decoded text string.
-
-        Raises:
-            UninitializedError: If activations are not initialized.
-            DecodingError: If decoding fails.
-        """
-        # Clone the activation manager to avoid modifying original
-        temp_manager = self.activation_manager.clone()
-
-        # Add noise to activations
-        with torch.no_grad():
-            for activation in temp_manager.get_all_activations():
-                noise = torch.randn_like(activation) * noise_scale
-                activation.data += noise
-
-        # Create temporary decoder with perturbed activations
-        temp_decoder = TextDecoder(
-            temp_manager, self.model_adapter, self.tokenizer
+    if method not in decoders:
+        raise ValueError(
+            f"Unknown decoding method: {method}. "
+            f"Supported methods: {', '.join(decoders.keys())}"
         )
 
-        return temp_decoder.to_text(method=method)
+    return decoders[method](activation_manager, model_adapter, tokenizer)
