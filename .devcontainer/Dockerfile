@@ -14,7 +14,8 @@ RUN apt-get update && apt-get install -y \
 # Install uv
 # Using the official installation script for the latest version
 RUN curl -LsSf https://astral.sh/uv/install.sh | sh
-ENV PATH="/root/.cargo/bin:${PATH}"
+# Add uv to PATH (installed to /root/.local/bin by default)
+ENV PATH="/root/.local/bin:${PATH}"
 
 # Copy dependency files first for better caching
 # These files change less frequently than source code
@@ -23,14 +24,14 @@ COPY pyproject.toml uv.lock ./
 # Run uv sync to install dependencies
 # This layer will be cached as long as pyproject.toml and uv.lock don't change
 # The .venv will be created at /code/.venv
-RUN uv sync --frozen --no-install-project
+RUN /root/.local/bin/uv sync --frozen --no-install-project
 
 # Copy the rest of the application
 # This is done after uv sync so that code changes don't invalidate the dependency cache
 COPY . .
 
 # Install the project itself (in editable mode for development)
-RUN uv sync --frozen
+RUN /root/.local/bin/uv sync --frozen
 
 # Set Python path to include the virtual environment created by uv
 ENV PATH="/code/.venv/bin:${PATH}"
