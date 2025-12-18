@@ -1,8 +1,9 @@
 # Use Python 3.11 as base image (matching your pyproject.toml requirements)
 FROM python:3.11-slim
 
-# Set working directory
-WORKDIR /workspace
+# Set working directory to /code (must match workspaceFolder in devcontainer.json)
+# This ensures the cached .venv directory is in the right location
+WORKDIR /code
 
 # Install system dependencies
 RUN apt-get update && apt-get install -y \
@@ -21,6 +22,7 @@ COPY pyproject.toml uv.lock ./
 
 # Run uv sync to install dependencies
 # This layer will be cached as long as pyproject.toml and uv.lock don't change
+# The .venv will be created at /code/.venv
 RUN uv sync --frozen --no-install-project
 
 # Copy the rest of the application
@@ -31,8 +33,8 @@ COPY . .
 RUN uv sync --frozen
 
 # Set Python path to include the virtual environment created by uv
-ENV PATH="/workspace/.venv/bin:${PATH}"
-ENV VIRTUAL_ENV="/workspace/.venv"
+ENV PATH="/code/.venv/bin:${PATH}"
+ENV VIRTUAL_ENV="/code/.venv"
 
 # Default command
 CMD ["/bin/bash"]
