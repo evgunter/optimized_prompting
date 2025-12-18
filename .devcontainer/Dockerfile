@@ -3,9 +3,11 @@ FROM python:3.11-slim
 
 # Set working directory to /code (must match workspaceFolder in devcontainer.json)
 # This ensures the cached .venv directory is in the right location
+# Cache bust: 2024-12-18-v2
 WORKDIR /code
 
 # Install system dependencies
+# Updated: 2024-12-18 to fix uv path issue
 RUN apt-get update && apt-get install -y \
     git \
     curl \
