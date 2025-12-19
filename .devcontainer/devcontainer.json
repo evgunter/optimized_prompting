@@ -1,7 +1,7 @@
 {
     "name": "optimized_prompting",
     "build": {
-        "dockerfile": "Dockerfile.devcontainer",
+        "dockerfile": "Dockerfile",
         "context": ".."
     },
     "workspaceFolder": "/code",
