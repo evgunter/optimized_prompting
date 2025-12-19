@@ -3,28 +3,27 @@ FROM python:3.11-slim
 
 # Set working directory to /code (must match workspaceFolder in devcontainer.json)
 # This ensures the cached .venv directory is in the right location
-# Cache bust: 2024-12-18-v2
 WORKDIR /code
 
-# Install system dependencies
-# Updated: 2024-12-18 to fix uv path issue
+# Install system dependencies needed for development
 RUN apt-get update && apt-get install -y \
     git \
     curl \
     && rm -rf /var/lib/apt/lists/*
 
-# Install uv
-# Using the official installation script for the latest version
+# Install uv package manager
+# The installation script places uv in /root/.local/bin
 RUN curl -LsSf https://astral.sh/uv/install.sh | sh
-# Add uv to PATH (installed to /root/.local/bin by default)
+# Add uv to PATH so it's available for subsequent commands
 ENV PATH="/root/.local/bin:${PATH}"
 
 # Copy dependency files first for better caching
 # These files change less frequently than source code
 COPY pyproject.toml uv.lock ./
 
-# Run uv sync to install dependencies
+# Install dependencies only (not the project itself)
 # This layer will be cached as long as pyproject.toml and uv.lock don't change
+# Using full path ensures uv is found during the build process
 # The .venv will be created at /code/.venv
 RUN /root/.local/bin/uv sync --frozen --no-install-project
 
