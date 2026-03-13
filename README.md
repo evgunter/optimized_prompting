@@ -1,20 +1,31 @@
 ## Overview
 
-This is a project to investigate whether it is possible to use gradient methods to optimize the cached prompt activations—and maybe even the prompt itself.
+This project optimizes soft prompt embeddings using gradient descent, then recovers discrete text tokens from those embeddings using [Greedy Coordinate Gradient (GCG)](https://arxiv.org/abs/2307.15043) search.
+
+The idea: soft prompts (learnable continuous vectors prepended to model input) can be optimized to elicit desired behavior, but they only work with the model they were trained on. By recovering a real text prompt that approximates the soft prompt's effect, the optimized prompt becomes transferable — it can be used with any model, including closed-source APIs.
+
+## How it works
+
+1. **Soft prompt optimization**: Create learnable embedding vectors and optimize them via gradient descent to minimize next-token prediction loss on a target output. This is similar to [prefix tuning](https://arxiv.org/abs/2101.00190) — the model weights stay frozen, only the prompt embeddings are trained.
+
+2. **GCG token recovery**: Given the optimized continuous embeddings, find discrete tokens whose embeddings best reproduce the same model behavior. This uses the Greedy Coordinate Gradient algorithm from [Zou et al. 2023](https://arxiv.org/abs/2307.15043): compute gradients w.r.t. one-hot token indicators to identify promising substitutions, then evaluate candidates via batched forward passes.
+
+3. **Transfer**: The recovered text prompt can be used as a plain string with any model — no special infrastructure required.
 
 ## Why
-Prompting is an incredibly useful tool for eliciting the desired type of response from a language model.
-It is intuitive, interpretable, fast, cheap, and fairly effective.
-Alternate approaches which require model training, like fine-tuning and RL, are much more expensive.
-However, prompting has some downsides compared to training-based methods—it's ad-hoc, it can be unclear how to improve a prompt and require lots of human effort and evaluations, and less expressive (especially relevant when a dataset exists which is too long to include as few-shot examples).
 
-It might be possible to add some of the benefits of training while maintaining the benefits of prompting by starting out with a hand-written prompt, then using fine-tuning methods on the values stored in the prompt activation cache.
-Then these values can be served just like a normal prompt cache, but are now optimized for the desired response instead of being arbitrary.
-There's reason to expect tuning a small number of parameters to have a meaningful impact on output—e.g. [LoRAs](https://arxiv.org/abs/2106.09685) do this.
+Prompting is intuitive, interpretable, and cheap, but it's ad-hoc and hard to improve systematically. Training-based methods (fine-tuning, RL) are effective but expensive and require model access. This approach sits in between: use gradient-based optimization to find better prompts, but output a plain text string at the end.
 
-It might even be possible to use these values to find a new and improved text prompt using methods similar to [Universal and Transferable Adversarial Attacks on Aligned Language Models](https://arxiv.org/abs/2307.15043).
-This would allow the technique to be applied even to closed-source models, by fine-tuning prompt activations and rederiving a prompt using an open-source model, and then using the derived prompt with the closed-source model; the benefits would likely transfer as the jailbreak prompts did.
+## Usage
 
-Or maybe fine-tuning won't really do anything.
-Maybe the entire idea is incoherent!
-I'll try to find out.
+```bash
+pip install -e ".[dev]"
+python -m optimized_prompting.demo
+```
+
+## Development
+
+```bash
+pre-commit install   # sets up ty type checker
+pytest tests/        # run tests
+```
