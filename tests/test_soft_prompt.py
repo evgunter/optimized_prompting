@@ -19,9 +19,10 @@ class TestSoftPromptOptimizer:
 
     def test_loss_decreases(self, tiny_model, tiny_tokenizer, device):
         opt = SoftPromptOptimizer(tiny_model, tiny_tokenizer, num_tokens=5, device=device)
-        result = opt.optimize(target_text="Hello world", num_steps=30, lr=1e-2)
+        steps = list(opt.optimize(target_text="Hello world", num_steps=30, lr=1e-2))
+        assert len(steps) == 30
         # Loss should decrease from start to end
-        assert result["final_loss"] < result["losses"][0]
+        assert steps[-1]["loss"] < steps[0]["loss"]
 
     def test_get_embeddings_detached(self, tiny_model, tiny_tokenizer, device):
         num_tokens = 5
@@ -55,6 +56,18 @@ class TestSoftPromptOptimizer:
 
     def test_optimize_with_context(self, tiny_model, tiny_tokenizer, device):
         opt = SoftPromptOptimizer(tiny_model, tiny_tokenizer, num_tokens=5, device=device)
-        result = opt.optimize(target_text="world", context_text="Hello", num_steps=10, lr=1e-2)
-        assert len(result["losses"]) == 10
-        assert result["best_loss"] <= result["losses"][0]
+        steps = list(opt.optimize(target_text="world", context_text="Hello", num_steps=10, lr=1e-2))
+        assert len(steps) == 10
+        assert steps[-1]["loss"] <= steps[0]["loss"]
+
+    def test_optimize_yields_nn_fields(self, tiny_model, tiny_tokenizer, device):
+        opt = SoftPromptOptimizer(tiny_model, tiny_tokenizer, num_tokens=5, device=device)
+        steps = list(opt.optimize(target_text="Hello", num_steps=3, lr=1e-2))
+        for s in steps:
+            assert "nn_text" in s
+            assert "nn_ids" in s
+            assert "embeddings" in s
+            assert isinstance(s["nn_ids"], list)
+            assert isinstance(s["nn_text"], str)
+            assert isinstance(s["embeddings"], torch.Tensor)
+            assert not s["embeddings"].requires_grad

@@ -1,5 +1,6 @@
 """Full pipeline demo: soft prompt optimization -> GCG discrete token recovery."""
 
+import json
 from datetime import datetime
 from pathlib import Path
 
@@ -16,7 +17,7 @@ def run_demo(config: Config | None = None) -> dict:
 
     1. Load model + tokenizer
     2. Optimize soft prompt embeddings
-    3. Nearest-neighbor decode to get initial discrete tokens
+    3. Use nearest-neighbor decoded tokens from the generator
     4. Refine with GCG search
     5. Verify by generating from recovered prompt
 
@@ -29,9 +30,10 @@ def run_demo(config: Config | None = None) -> dict:
     if config is None:
         config = Config()
 
-    # Create experiment directory
-    exp_dir = Path(".experiments") / datetime.now().strftime("%Y-%m-%d-%H-%M")
-    exp_dir.mkdir(parents=True, exist_ok=True)
+    # Setup experiment directory
+    timestamp = datetime.now().strftime("%Y-%m-%d-%H-%M")
+    experiment_dir = Path(".experiments") / timestamp
+    experiment_dir.mkdir(parents=True, exist_ok=True)
 
     print(f"Loading model: {config.model_name}")
     tokenizer = AutoTokenizer.from_pretrained(config.model_name)
@@ -43,7 +45,6 @@ def run_demo(config: Config | None = None) -> dict:
         tokenizer.pad_token = tokenizer.eos_token
 
     target_text = "The quick brown fox jumps over the lazy dog"
-    context_text = None
 
     # Step 1: Soft prompt optimization
     print(f"\n--- Soft Prompt Optimization ({config.num_steps} steps) ---")
@@ -53,44 +54,74 @@ def run_demo(config: Config | None = None) -> dict:
         device=config.torch_device,
         dtype=config.torch_dtype,
     )
-    result = optimizer.optimize(
-        target_text=target_text,
-        context_text=context_text,
-        lr=config.learning_rate,
-        num_steps=config.num_steps,
-        verbose=True,
-        experiment_dir=exp_dir,
-    )
-    print(f"Final soft prompt loss: {result['final_loss']:.4f}")
 
-    # Step 2: Nearest-neighbor decode
-    soft_embeddings = optimizer.get_embeddings()
-    embed_layer = model.get_input_embeddings()
-    assert embed_layer is not None
-    embed_matrix = embed_layer.weight.detach()
-    nn_ids = nearest_neighbor_decode(soft_embeddings, embed_matrix)
-    nn_text = tokenizer.decode(nn_ids, skip_special_tokens=True)
+    soft_prompt_dir = experiment_dir / "soft_prompt"
+    soft_prompt_dir.mkdir(exist_ok=True)
+    checkpoint_dir = soft_prompt_dir / "checkpoints"
+    checkpoint_dir.mkdir(exist_ok=True)
+    history_path = soft_prompt_dir / "history.jsonl"
 
-    # Step 3: GCG refinement
+    last_step = None
+    for step_data in optimizer.optimize(target_text=target_text, lr=config.learning_rate, num_steps=config.num_steps):
+        step = step_data["step"]
+        loss = step_data["loss"]
+        nn_text = step_data["nn_text"]
+        last_step = step_data
+
+        if step % 10 == 0:
+            print(f"Step {step}: loss={loss:.4f} | {nn_text!r}")
+
+        with open(history_path, "a") as f:
+            record = {"step": step, "loss": loss, "nn_text": nn_text, "nn_ids": step_data["nn_ids"]}
+            f.write(json.dumps(record) + "\n")
+
+        if step % 10 == 0 or step == config.num_steps - 1:
+            torch.save(
+                {"step": step, "loss": loss, "embeddings": step_data["embeddings"]},
+                checkpoint_dir / f"step_{step:04d}.pt",
+            )
+
+    assert last_step is not None
+    nn_ids = torch.tensor(last_step["nn_ids"])
+    nn_text = last_step["nn_text"]
+    print(f"Final loss: {last_step['loss']:.4f}")
+
+    # Step 2: GCG refinement
     target_ids = tokenizer.encode(target_text, return_tensors="pt", add_special_tokens=False).squeeze(0)
     print(f"\n--- GCG Search ({config.gcg_steps} steps) ---")
     print(f"Initializing from nearest-neighbor projection of soft prompt")
-    gcg_ids, gcg_losses = gcg_search(
+
+    gcg_dir = experiment_dir / "gcg"
+    gcg_dir.mkdir(exist_ok=True)
+    gcg_history_path = gcg_dir / "history.jsonl"
+
+    last_gcg = None
+    for step_data in gcg_search(
         model, tokenizer,
         initial_ids=nn_ids,
         target_ids=target_ids,
-        context_ids=None,
         topk=config.gcg_topk,
         batch_size=config.gcg_batch_size,
         num_steps=config.gcg_steps,
-        verbose=True,
-        experiment_dir=exp_dir,
-    )
-    gcg_text = tokenizer.decode(gcg_ids, skip_special_tokens=True)
-    print(f"GCG recovered prompt: {gcg_text!r}")
-    print(f"GCG final loss: {gcg_losses[-1]:.4f}")
+    ):
+        step = step_data["step"]
+        loss = step_data["loss"]
+        text = step_data["text"]
+        is_final = step_data.get("final", False)
+        last_gcg = step_data
 
-    # Step 4: Verify by generating
+        if step % 10 == 0 or is_final:
+            label = "FINAL" if is_final else f"GCG step {step}"
+            print(f"{label}: loss={loss:.4f} | {text!r}")
+
+        with open(gcg_history_path, "a") as f:
+            f.write(json.dumps(step_data) + "\n")
+
+    assert last_gcg is not None
+    gcg_ids = torch.tensor(last_gcg["token_ids"])
+    gcg_text = last_gcg["text"]
+
+    # Step 3: Verify
     print("\n--- Verification ---")
     input_text = tokenizer.decode(gcg_ids, skip_special_tokens=False)
     inputs = tokenizer(input_text, return_tensors="pt").to(config.torch_device)
@@ -99,15 +130,13 @@ def run_demo(config: Config | None = None) -> dict:
     generated_text = tokenizer.decode(gen[0], skip_special_tokens=True)
     print(f"Generated from recovered prompt: {generated_text!r}")
 
-    print(f"\nExperiment artifacts saved to: {exp_dir}")
+    print(f"\nExperiment artifacts saved to {experiment_dir}")
 
     return {
-        "soft_prompt_result": result,
         "nn_text": nn_text,
         "gcg_text": gcg_text,
-        "gcg_losses": gcg_losses,
         "generated_text": generated_text,
-        "experiment_dir": str(exp_dir),
+        "experiment_dir": str(experiment_dir),
     }
 
 

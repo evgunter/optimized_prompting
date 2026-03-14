@@ -1,7 +1,6 @@
 """Soft prompt optimization via gradient descent on continuous embeddings."""
 
-import json
-from pathlib import Path
+from collections.abc import Generator
 
 import torch
 import torch.nn as nn
@@ -9,6 +8,7 @@ from torch import Tensor
 from transformers import PreTrainedModel, PreTrainedTokenizerBase
 from transformers.modeling_outputs import CausalLMOutput
 
+from optimized_prompting.gcg import nearest_neighbor_decode
 from optimized_prompting.loss import make_labels
 
 
@@ -90,21 +90,20 @@ class SoftPromptOptimizer:
         context_text: str | None = None,
         lr: float = 1e-2,
         num_steps: int = 100,
-        verbose: bool = False,
-        experiment_dir: Path | None = None,
-        checkpoint_every: int = 10,
-    ) -> dict:
+    ) -> Generator[dict, None, None]:
         """Optimize soft embeddings to produce target_text.
+
+        Yields a dict at each step with optimization state. All printing
+        and file I/O is the caller's responsibility.
 
         Args:
             target_text: Text the model should generate.
             context_text: Optional context to prepend to target during training.
             lr: Learning rate.
             num_steps: Number of optimization steps.
-            verbose: Print loss every 10 steps.
 
-        Returns:
-            Dict with 'losses', 'best_loss', 'final_loss'.
+        Yields:
+            Dict with keys: step, loss, nn_text, nn_ids, embeddings.
         """
         target_ids = self.tokenizer.encode(target_text, return_tensors="pt", add_special_tokens=False).squeeze(0).to(self.device)
 
@@ -123,12 +122,9 @@ class SoftPromptOptimizer:
         labels = make_labels(num_prompt, target_ids)
 
         optimizer = torch.optim.Adam([self.soft_embeddings], lr=lr)
-        losses = []
-        best_loss = float("inf")
 
-        if experiment_dir is not None:
-            checkpoint_dir = experiment_dir / "soft_prompt_checkpoints"
-            checkpoint_dir.mkdir(parents=True, exist_ok=True)
+        assert self.embed_layer is not None
+        embed_matrix: Tensor = self.embed_layer.weight.detach()  # type: ignore[union-attr]
 
         for step in range(num_steps):
             optimizer.zero_grad()
@@ -140,26 +136,18 @@ class SoftPromptOptimizer:
             optimizer.step()
 
             loss_val = loss.item()
-            losses.append(loss_val)
-            best_loss = min(best_loss, loss_val)
 
-            if verbose and step % 10 == 0:
-                print(f"Step {step}: loss={loss_val:.4f}")
+            # Nearest-neighbor decode of current soft embeddings
+            nn_ids = nearest_neighbor_decode(self.soft_embeddings.detach(), embed_matrix)
+            nn_text = self.tokenizer.decode(nn_ids, skip_special_tokens=True)
 
-            if experiment_dir is not None:
-                loss_path = experiment_dir / "soft_prompt_loss.jsonl"
-                with open(loss_path, "a") as f:
-                    f.write(json.dumps({"step": step, "loss": loss_val}) + "\n")
-
-                is_final = step == num_steps - 1
-                if step % checkpoint_every == 0 or is_final:
-                    ckpt_path = checkpoint_dir / f"step_{step:04d}.pt"
-                    torch.save(
-                        {"step": step, "loss": loss_val, "embeddings": self.soft_embeddings.detach().clone()},
-                        ckpt_path,
-                    )
-
-        return {"losses": losses, "best_loss": best_loss, "final_loss": losses[-1]}
+            yield {
+                "step": step,
+                "loss": loss_val,
+                "nn_text": nn_text,
+                "nn_ids": nn_ids.tolist(),
+                "embeddings": self.soft_embeddings.detach().clone(),
+            }
 
     def generate(
         self,
