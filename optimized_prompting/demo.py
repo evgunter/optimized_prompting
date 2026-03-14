@@ -1,5 +1,8 @@
 """Full pipeline demo: soft prompt optimization -> GCG discrete token recovery."""
 
+from datetime import datetime
+from pathlib import Path
+
 import torch
 from transformers import AutoModelForCausalLM, AutoTokenizer
 
@@ -25,6 +28,10 @@ def run_demo(config: Config | None = None) -> dict:
     """
     if config is None:
         config = Config()
+
+    # Create experiment directory
+    exp_dir = Path(".experiments") / datetime.now().strftime("%Y-%m-%d-%H-%M")
+    exp_dir.mkdir(parents=True, exist_ok=True)
 
     print(f"Loading model: {config.model_name}")
     tokenizer = AutoTokenizer.from_pretrained(config.model_name)
@@ -52,6 +59,7 @@ def run_demo(config: Config | None = None) -> dict:
         lr=config.learning_rate,
         num_steps=config.num_steps,
         verbose=True,
+        experiment_dir=exp_dir,
     )
     print(f"Final soft prompt loss: {result['final_loss']:.4f}")
 
@@ -76,6 +84,7 @@ def run_demo(config: Config | None = None) -> dict:
         batch_size=config.gcg_batch_size,
         num_steps=config.gcg_steps,
         verbose=True,
+        experiment_dir=exp_dir,
     )
     gcg_text = tokenizer.decode(gcg_ids, skip_special_tokens=True)
     print(f"GCG recovered prompt: {gcg_text!r}")
@@ -90,12 +99,15 @@ def run_demo(config: Config | None = None) -> dict:
     generated_text = tokenizer.decode(gen[0], skip_special_tokens=True)
     print(f"Generated from recovered prompt: {generated_text!r}")
 
+    print(f"\nExperiment artifacts saved to: {exp_dir}")
+
     return {
         "soft_prompt_result": result,
         "nn_text": nn_text,
         "gcg_text": gcg_text,
         "gcg_losses": gcg_losses,
         "generated_text": generated_text,
+        "experiment_dir": str(exp_dir),
     }
 
 

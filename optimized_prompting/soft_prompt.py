@@ -1,5 +1,8 @@
 """Soft prompt optimization via gradient descent on continuous embeddings."""
 
+import json
+from pathlib import Path
+
 import torch
 import torch.nn as nn
 from torch import Tensor
@@ -88,6 +91,8 @@ class SoftPromptOptimizer:
         lr: float = 1e-2,
         num_steps: int = 100,
         verbose: bool = False,
+        experiment_dir: Path | None = None,
+        checkpoint_every: int = 10,
     ) -> dict:
         """Optimize soft embeddings to produce target_text.
 
@@ -97,6 +102,8 @@ class SoftPromptOptimizer:
             lr: Learning rate.
             num_steps: Number of optimization steps.
             verbose: Print loss every 10 steps.
+            experiment_dir: Optional directory to save checkpoints and loss history.
+            checkpoint_every: Save embedding checkpoint every N steps.
 
         Returns:
             Dict with 'losses', 'best_loss', 'final_loss'.
@@ -121,6 +128,10 @@ class SoftPromptOptimizer:
         losses = []
         best_loss = float("inf")
 
+        if experiment_dir is not None:
+            checkpoint_dir = experiment_dir / "soft_prompt_checkpoints"
+            checkpoint_dir.mkdir(parents=True, exist_ok=True)
+
         for step in range(num_steps):
             optimizer.zero_grad()
             outputs = self.forward(input_ids=suffix_ids, labels=labels)
@@ -136,6 +147,22 @@ class SoftPromptOptimizer:
 
             if verbose and step % 10 == 0:
                 print(f"Step {step}: loss={loss_val:.4f}")
+
+            if experiment_dir is not None:
+                # Append loss to JSONL every step
+                loss_path = experiment_dir / "soft_prompt_loss.jsonl"
+                with open(loss_path, "a") as f:
+                    record = {"step": step, "loss": loss_val}
+                    f.write(json.dumps(record) + "\n")
+
+                # Save checkpoint every checkpoint_every steps and at the final step
+                is_final = step == num_steps - 1
+                if step % checkpoint_every == 0 or is_final:
+                    ckpt_path = checkpoint_dir / f"step_{step:04d}.pt"
+                    torch.save(
+                        {"step": step, "loss": loss_val, "embeddings": self.soft_embeddings.detach().clone()},
+                        ckpt_path,
+                    )
 
         return {"losses": losses, "best_loss": best_loss, "final_loss": losses[-1]}
 
