@@ -61,7 +61,8 @@ def gcg_search(
     """
     device = next(model.parameters()).device
     embed_layer = model.get_input_embeddings()
-    embed_matrix = embed_layer.weight.detach()  # (vocab_size, hidden_size)
+    assert embed_layer is not None
+    embed_matrix: Tensor = embed_layer.weight.detach()  # type: ignore[union-attr]  # (vocab_size, hidden_size)
 
     current_ids = initial_ids.clone().to(device)
     target_ids = target_ids.to(device)
@@ -92,6 +93,7 @@ def gcg_search(
         # Step 2: Forward pass
         outputs = model(inputs_embeds=full_embeds, labels=labels, use_cache=False)
         loss = outputs.loss
+        assert loss is not None
         loss_val = loss.item()
         loss_history.append(loss_val)
 
@@ -100,7 +102,8 @@ def gcg_search(
 
         # Step 3: Backward to get gradients w.r.t. prompt embeddings
         loss.backward()
-        grad_embeds = token_embeds.grad  # (1, num_prompt, hidden)
+        grad_embeds = token_embeds.grad
+        assert grad_embeds is not None  # (1, num_prompt, hidden)
 
         # Step 4: Project gradients onto vocabulary
         # grad_tokens[i] = grad_embeds[0, i] @ embed_matrix.T -> (num_prompt, vocab_size)

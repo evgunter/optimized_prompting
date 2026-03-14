@@ -125,6 +125,7 @@ class SoftPromptOptimizer:
             optimizer.zero_grad()
             outputs = self.forward(input_ids=suffix_ids, labels=labels)
             loss = outputs.loss
+            assert loss is not None
             loss.backward()
             torch.nn.utils.clip_grad_norm_([self.soft_embeddings], 1.0)
             optimizer.step()
@@ -162,7 +163,7 @@ class SoftPromptOptimizer:
             batch_size, seq_len, _ = inputs_embeds.shape
             attention_mask = torch.ones(batch_size, seq_len, device=self.device, dtype=torch.long)
 
-            outputs = self.model.generate(
+            outputs = self.model.generate(  # type: ignore[operator]
                 inputs_embeds=inputs_embeds,
                 attention_mask=attention_mask,
                 max_new_tokens=max_new_tokens,
@@ -171,6 +172,7 @@ class SoftPromptOptimizer:
             )
 
         # The generate output includes the full sequence; decode only new tokens
+        assert isinstance(outputs, torch.Tensor)
         generated_ids = outputs[0][seq_len:] if outputs.shape[1] > seq_len else outputs[0]
         return self.tokenizer.decode(generated_ids, skip_special_tokens=True)
 
