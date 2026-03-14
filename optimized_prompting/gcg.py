@@ -1,7 +1,6 @@
 """GCG (Greedy Coordinate Gradient) discrete token search."""
 
-import json
-from pathlib import Path
+from collections.abc import Generator
 
 import torch
 from torch import Tensor
@@ -42,12 +41,18 @@ def gcg_search(
     topk: int = 256,
     batch_size: int = 512,
     num_steps: int = 500,
-    verbose: bool = False,
-    experiment_dir: Path | None = None,
-) -> tuple[Tensor, list[float]]:
+) -> Generator[dict, None, None]:
     """Run GCG search to find discrete tokens that minimize generation loss.
 
     Implements Algorithm 1 from Zou et al. 2023.
+
+    Yields a dict at each step with the current state. All printing and
+    file I/O is the caller's responsibility.
+
+    During the loop, each yielded dict shows the state BEFORE replacement
+    at that step. After the loop, a final dict is yielded with ``final=True``
+    containing the post-replacement token IDs (its loss is carried over from
+    the last iteration).
 
     Args:
         model: HuggingFace causal LM.
@@ -58,10 +63,10 @@ def gcg_search(
         topk: Number of top candidate tokens per position.
         batch_size: Number of candidates to evaluate per step.
         num_steps: Number of optimization steps.
-        verbose: Print progress.
 
-    Returns:
-        Tuple of (best_token_ids, loss_history).
+    Yields:
+        Dict with keys: step, loss, token_ids, text.
+        The final yielded dict also has ``final: True``.
     """
     device = next(model.parameters()).device
     embed_layer = model.get_input_embeddings()
@@ -102,14 +107,12 @@ def gcg_search(
         loss_history.append(loss_val)
 
         decoded_text = tokenizer.decode(current_ids, skip_special_tokens=True)
-        if verbose and step % 10 == 0:
-            print(f"GCG step {step}: loss={loss_val:.4f} | {decoded_text!r}")
-
-        if experiment_dir is not None:
-            history_path = experiment_dir / "gcg_history.jsonl"
-            with open(history_path, "a") as f:
-                record = {"step": step, "loss": loss_val, "token_ids": current_ids.tolist(), "text": decoded_text}
-                f.write(json.dumps(record) + "\n")
+        yield {
+            "step": step,
+            "loss": loss_val,
+            "token_ids": current_ids.tolist(),
+            "text": decoded_text,
+        }
 
         # Step 3: Backward to get gradients w.r.t. prompt embeddings
         loss.backward()
@@ -179,4 +182,12 @@ def gcg_search(
         best_idx = all_losses.argmin()
         current_ids = candidates[best_idx].clone()
 
-    return current_ids, loss_history
+    # Yield final state after the last replacement
+    final_text = tokenizer.decode(current_ids, skip_special_tokens=True)
+    yield {
+        "step": num_steps,
+        "loss": loss_history[-1],
+        "token_ids": current_ids.tolist(),
+        "text": final_text,
+        "final": True,
+    }
