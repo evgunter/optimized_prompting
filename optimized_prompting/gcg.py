@@ -41,6 +41,7 @@ def gcg_search(
     topk: int = 256,
     batch_size: int = 512,
     num_steps: int = 500,
+    start_step: int = 0,
 ) -> Generator[dict, None, None]:
     """Run GCG search to find discrete tokens that minimize generation loss.
 
@@ -63,6 +64,7 @@ def gcg_search(
         topk: Number of top candidate tokens per position.
         batch_size: Number of candidates to evaluate per step.
         num_steps: Number of optimization steps.
+        start_step: Offset added to yielded step numbers (for checkpoint resumption).
 
     Yields:
         Dict with keys: step, loss, token_ids, text.
@@ -108,7 +110,7 @@ def gcg_search(
 
         decoded_text = tokenizer.decode(current_ids, skip_special_tokens=True)
         yield {
-            "step": step,
+            "step": start_step + step,
             "loss": loss_val,
             "token_ids": current_ids.tolist(),
             "text": decoded_text,
@@ -185,7 +187,7 @@ def gcg_search(
     # Yield final state after the last replacement
     final_text = tokenizer.decode(current_ids, skip_special_tokens=True)
     yield {
-        "step": num_steps,
+        "step": start_step + num_steps,
         "loss": loss_history[-1],
         "token_ids": current_ids.tolist(),
         "text": final_text,

@@ -18,6 +18,8 @@ def main() -> None:
     group = parser.add_mutually_exclusive_group(required=True)
     group.add_argument("--initial-prompt", type=str, help="Initial prompt text to start from")
     group.add_argument("--random", type=int, metavar="NUM_TOKENS", help="Random initialization with N tokens")
+    group.add_argument("--resume", type=Path, metavar="HISTORY_JSONL",
+                       help="Path to a history.jsonl file to resume from")
     parser.add_argument("--topk", type=int, default=256, help="Top-k candidates per position")
     parser.add_argument("--batch-size", type=int, default=512, help="Candidate batch size")
     parser.add_argument("--num-steps", type=int, default=500, help="Number of GCG steps")
@@ -25,6 +27,9 @@ def main() -> None:
     parser.add_argument("--dtype", default="float32", help="Dtype")
     parser.add_argument("--output-dir", type=Path, default=None, help="Output directory")
     args = parser.parse_args()
+
+    if args.resume and args.output_dir is None:
+        parser.error("--output-dir is required when using --resume")
 
     # Setup output dir
     if args.output_dir is None:
@@ -57,7 +62,15 @@ def main() -> None:
     target_ids = tokenizer.encode(target_text, return_tensors="pt", add_special_tokens=False).squeeze(0)
 
     # Get initial IDs
-    if args.initial_prompt:
+    resume_step = 0
+    if args.resume:
+        with open(args.resume) as f:
+            lines = f.readlines()
+        last = json.loads(lines[-1])
+        initial_ids = torch.tensor(last["token_ids"], dtype=torch.long)
+        resume_step = last["step"] + 1
+        print(f"Resumed from {args.resume} (step {last['step']}, loss={last['loss']:.4f})")
+    elif args.initial_prompt:
         initial_ids = tokenizer.encode(args.initial_prompt, return_tensors="pt", add_special_tokens=False).squeeze(0)
         print(f"Initial prompt: {args.initial_prompt!r} ({len(initial_ids)} tokens)")
     else:
@@ -74,6 +87,7 @@ def main() -> None:
         topk=args.topk,
         batch_size=args.batch_size,
         num_steps=args.num_steps,
+        start_step=resume_step,
     ):
         step = step_data["step"]
         loss = step_data["loss"]

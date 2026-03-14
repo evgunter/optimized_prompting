@@ -90,6 +90,7 @@ class SoftPromptOptimizer:
         context_text: str | None = None,
         lr: float = 1e-2,
         num_steps: int = 100,
+        start_step: int = 0,
     ) -> Generator[dict, None, None]:
         """Optimize soft embeddings to produce target_text.
 
@@ -101,6 +102,7 @@ class SoftPromptOptimizer:
             context_text: Optional context to prepend to target during training.
             lr: Learning rate.
             num_steps: Number of optimization steps.
+            start_step: Offset added to yielded step numbers (for checkpoint resumption).
 
         Yields:
             Dict with keys: step, loss, nn_text, nn_ids, embeddings.
@@ -142,7 +144,7 @@ class SoftPromptOptimizer:
             nn_text = self.tokenizer.decode(nn_ids, skip_special_tokens=True)
 
             yield {
-                "step": step,
+                "step": start_step + step,
                 "loss": loss_val,
                 "nn_text": nn_text,
                 "nn_ids": nn_ids.tolist(),
