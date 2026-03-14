@@ -89,7 +89,7 @@ def run_demo(config: Config | None = None) -> dict:
     # Step 2: GCG refinement
     target_ids = tokenizer.encode(target_text, return_tensors="pt", add_special_tokens=False).squeeze(0)
     print(f"\n--- GCG Search ({config.gcg_steps} steps) ---")
-    print(f"Initializing from nearest-neighbor projection of soft prompt")
+    print(f"Initializing from text: {nn_text!r}")
 
     gcg_dir = experiment_dir / "gcg"
     gcg_dir.mkdir(exist_ok=True)

@@ -8,16 +8,16 @@ from pathlib import Path
 import torch
 from transformers import AutoModelForCausalLM, AutoTokenizer
 
-from optimized_prompting.gcg import gcg_search, nearest_neighbor_decode
+from optimized_prompting.gcg import gcg_search
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="GCG discrete token search")
     parser.add_argument("dataset", type=Path, help="Path to dataset (JSONL or text file)")
     parser.add_argument("--model", default="facebook/opt-125m", help="Model name")
-    parser.add_argument("--initial-checkpoint", type=Path, default=None, help="Soft prompt checkpoint to NN-decode as starting point")
-    parser.add_argument("--initial-ids", type=str, default=None, help="Comma-separated initial token IDs")
-    parser.add_argument("--num-tokens", type=int, default=20, help="Number of prompt tokens (if no initial IDs given)")
+    group = parser.add_mutually_exclusive_group(required=True)
+    group.add_argument("--initial-prompt", type=str, help="Initial prompt text to start from")
+    group.add_argument("--random", type=int, metavar="NUM_TOKENS", help="Random initialization with N tokens")
     parser.add_argument("--topk", type=int, default=256, help="Top-k candidates per position")
     parser.add_argument("--batch-size", type=int, default=512, help="Candidate batch size")
     parser.add_argument("--num-steps", type=int, default=500, help="Number of GCG steps")
@@ -57,21 +57,12 @@ def main() -> None:
     target_ids = tokenizer.encode(target_text, return_tensors="pt", add_special_tokens=False).squeeze(0)
 
     # Get initial IDs
-    if args.initial_checkpoint:
-        print(f"Loading checkpoint: {args.initial_checkpoint}")
-        ckpt = torch.load(args.initial_checkpoint, weights_only=False)
-        embeddings = ckpt["embeddings"].to(args.device)
-        embed_layer = model.get_input_embeddings()
-        assert embed_layer is not None
-        embed_matrix = embed_layer.weight.detach()
-        initial_ids = nearest_neighbor_decode(embeddings, embed_matrix)
-        print(f"NN-decoded: {tokenizer.decode(initial_ids, skip_special_tokens=True)!r}")
-    elif args.initial_ids:
-        initial_ids = torch.tensor([int(x) for x in args.initial_ids.split(",")], dtype=torch.long)
+    if args.initial_prompt:
+        initial_ids = tokenizer.encode(args.initial_prompt, return_tensors="pt", add_special_tokens=False).squeeze(0)
+        print(f"Initial prompt: {args.initial_prompt!r} ({len(initial_ids)} tokens)")
     else:
-        # Random initialization
-        initial_ids = torch.randint(0, model.config.vocab_size, (args.num_tokens,))
-        print(f"Random init: {tokenizer.decode(initial_ids, skip_special_tokens=True)!r}")
+        initial_ids = torch.randint(0, model.config.vocab_size, (args.random,))
+        print(f"Random init ({args.random} tokens): {tokenizer.decode(initial_ids, skip_special_tokens=True)!r}")
 
     print(f"\n--- GCG Search ({args.num_steps} steps) ---")
     history_path = output_dir / "history.jsonl"
