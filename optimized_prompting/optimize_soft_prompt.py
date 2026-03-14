@@ -39,7 +39,12 @@ def main() -> None:
     parser.add_argument("--dtype", default="float32", help="Dtype")
     parser.add_argument("--checkpoint-every", type=int, default=10, help="Save checkpoint every N steps")
     parser.add_argument("--output-dir", type=Path, default=None, help="Output directory (default: .experiments/YYYY-mm-DD-HH-MM/soft_prompt/)")
+    parser.add_argument("--resume", type=Path, default=None, metavar="CHECKPOINT",
+                        help="Path to a checkpoint .pt file to resume from")
     args = parser.parse_args()
+
+    if args.resume and args.output_dir is None:
+        parser.error("--output-dir is required when using --resume")
 
     # Setup output dir
     if args.output_dir is None:
@@ -73,10 +78,20 @@ def main() -> None:
         dtype=getattr(torch, args.dtype),
     )
 
+    # Resume from checkpoint if requested
+    resume_step = 0
+    if args.resume:
+        ckpt = torch.load(args.resume, weights_only=False)
+        optimizer.soft_embeddings.data = ckpt["embeddings"].to(args.device)
+        resume_step = ckpt["step"] + 1
+        print(f"Resumed from checkpoint {args.resume} (step {ckpt['step']}, loss={ckpt['loss']:.4f})")
+
     print(f"\n--- Optimizing ({args.num_steps} steps) ---")
     history_path = output_dir / "history.jsonl"
 
-    for step_data in optimizer.optimize(target_text=target_text, lr=args.lr, num_steps=args.num_steps):
+    for step_data in optimizer.optimize(
+        target_text=target_text, lr=args.lr, num_steps=args.num_steps, start_step=resume_step,
+    ):
         step = step_data["step"]
         loss = step_data["loss"]
         nn_text = step_data["nn_text"]
