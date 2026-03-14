@@ -62,11 +62,11 @@ def run_demo(config: Config | None = None) -> dict:
     embed_matrix = embed_layer.weight.detach()
     nn_ids = nearest_neighbor_decode(soft_embeddings, embed_matrix)
     nn_text = tokenizer.decode(nn_ids, skip_special_tokens=True)
-    print(f"\nNearest-neighbor decoded prompt: {nn_text!r}")
 
     # Step 3: GCG refinement
     target_ids = tokenizer.encode(target_text, return_tensors="pt", add_special_tokens=False).squeeze(0)
     print(f"\n--- GCG Search ({config.gcg_steps} steps) ---")
+    print(f"Initializing from nearest-neighbor projection of soft prompt")
     gcg_ids, gcg_losses = gcg_search(
         model, tokenizer,
         initial_ids=nn_ids,

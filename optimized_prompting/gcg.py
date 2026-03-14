@@ -1,5 +1,8 @@
 """GCG (Greedy Coordinate Gradient) discrete token search."""
 
+import json
+from pathlib import Path
+
 import torch
 from torch import Tensor
 from transformers import PreTrainedModel, PreTrainedTokenizerBase
@@ -40,6 +43,7 @@ def gcg_search(
     batch_size: int = 512,
     num_steps: int = 500,
     verbose: bool = False,
+    experiment_dir: Path | None = None,
 ) -> tuple[Tensor, list[float]]:
     """Run GCG search to find discrete tokens that minimize generation loss.
 
@@ -97,8 +101,15 @@ def gcg_search(
         loss_val = loss.item()
         loss_history.append(loss_val)
 
+        decoded_text = tokenizer.decode(current_ids, skip_special_tokens=True)
         if verbose and step % 10 == 0:
-            print(f"GCG step {step}: loss={loss_val:.4f}")
+            print(f"GCG step {step}: loss={loss_val:.4f} | {decoded_text!r}")
+
+        if experiment_dir is not None:
+            history_path = experiment_dir / "gcg_history.jsonl"
+            with open(history_path, "a") as f:
+                record = {"step": step, "loss": loss_val, "token_ids": current_ids.tolist(), "text": decoded_text}
+                f.write(json.dumps(record) + "\n")
 
         # Step 3: Backward to get gradients w.r.t. prompt embeddings
         loss.backward()
