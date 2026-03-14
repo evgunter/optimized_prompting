@@ -15,8 +15,9 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="GCG discrete token search")
     parser.add_argument("dataset", type=Path, help="Path to dataset (JSONL or text file)")
     parser.add_argument("--model", default="facebook/opt-125m", help="Model name")
-    parser.add_argument("--initial-prompt", type=str, default=None, help="Initial prompt text to start from")
-    parser.add_argument("--num-tokens", type=int, default=20, help="Number of prompt tokens (if no initial prompt given)")
+    group = parser.add_mutually_exclusive_group(required=True)
+    group.add_argument("--initial-prompt", type=str, help="Initial prompt text to start from")
+    group.add_argument("--random", type=int, metavar="NUM_TOKENS", help="Random initialization with N tokens")
     parser.add_argument("--topk", type=int, default=256, help="Top-k candidates per position")
     parser.add_argument("--batch-size", type=int, default=512, help="Candidate batch size")
     parser.add_argument("--num-steps", type=int, default=500, help="Number of GCG steps")
@@ -60,9 +61,8 @@ def main() -> None:
         initial_ids = tokenizer.encode(args.initial_prompt, return_tensors="pt", add_special_tokens=False).squeeze(0)
         print(f"Initial prompt: {args.initial_prompt!r} ({len(initial_ids)} tokens)")
     else:
-        # Random initialization
-        initial_ids = torch.randint(0, model.config.vocab_size, (args.num_tokens,))
-        print(f"Random init: {tokenizer.decode(initial_ids, skip_special_tokens=True)!r}")
+        initial_ids = torch.randint(0, model.config.vocab_size, (args.random,))
+        print(f"Random init ({args.random} tokens): {tokenizer.decode(initial_ids, skip_special_tokens=True)!r}")
 
     print(f"\n--- GCG Search ({args.num_steps} steps) ---")
     history_path = output_dir / "history.jsonl"
