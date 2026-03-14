@@ -102,8 +102,6 @@ class SoftPromptOptimizer:
             lr: Learning rate.
             num_steps: Number of optimization steps.
             verbose: Print loss every 10 steps.
-            experiment_dir: Optional directory to save checkpoints and loss history.
-            checkpoint_every: Save embedding checkpoint every N steps.
 
         Returns:
             Dict with 'losses', 'best_loss', 'final_loss'.
@@ -149,13 +147,10 @@ class SoftPromptOptimizer:
                 print(f"Step {step}: loss={loss_val:.4f}")
 
             if experiment_dir is not None:
-                # Append loss to JSONL every step
                 loss_path = experiment_dir / "soft_prompt_loss.jsonl"
                 with open(loss_path, "a") as f:
-                    record = {"step": step, "loss": loss_val}
-                    f.write(json.dumps(record) + "\n")
+                    f.write(json.dumps({"step": step, "loss": loss_val}) + "\n")
 
-                # Save checkpoint every checkpoint_every steps and at the final step
                 is_final = step == num_steps - 1
                 if step % checkpoint_every == 0 or is_final:
                     ckpt_path = checkpoint_dir / f"step_{step:04d}.pt"
