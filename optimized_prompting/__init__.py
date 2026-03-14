@@ -1,43 +1,6 @@
-"""Optimized prompting library using soft prompts with proper gradient flow."""
+"""Optimized prompting: soft prompt optimization + GCG discrete token search."""
 
-from .prompt_embeddings import OptimizablePromptEmbeddings
-from .config import PromptOptimizationConfig
-from .exceptions import (
-    OptimizedPromptingError,
-    InitializationError,
-    OptimizationError,
-    SerializationError,
-    ModelLoadingError,
-    ConfigurationError,
-    UninitializedError,
-)
-from .model_adapters import (
-    ModelType,
-    ModelAdapter,
-    ModelAdapterError,
-    UnsupportedModelError,
-    InvalidModelError,
-    create_model_adapter,
-    detect_model_type,
-)
-from .soft_prompt_optimizer import SoftPromptOptimizer
+from optimized_prompting.config import Config
+from optimized_prompting.loss import make_labels
 
-__all__ = [
-    "OptimizablePromptEmbeddings",
-    "PromptOptimizationConfig",
-    "SoftPromptOptimizer",
-    "ModelType",
-    "ModelAdapter",
-    "create_model_adapter",
-    "detect_model_type",
-    "OptimizedPromptingError",
-    "InitializationError",
-    "OptimizationError",
-    "SerializationError",
-    "ModelLoadingError",
-    "ConfigurationError",
-    "UninitializedError",
-    "ModelAdapterError",
-    "UnsupportedModelError",
-    "InvalidModelError",
-]
+__all__ = ["Config", "make_labels"]
