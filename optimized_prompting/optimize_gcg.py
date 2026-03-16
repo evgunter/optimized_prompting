@@ -70,12 +70,6 @@ def main() -> None:
         initial_ids = torch.tensor(last["token_ids"], dtype=torch.long)
         resume_step = last["step"] + 1
         print(f"Resumed from {args.resume} (step {last['step']}, loss={last['loss']:.4f})")
-        # Truncate history to remove old "final" entries and any steps >= resume_step
-        history_path = output_dir / "history.jsonl"
-        if history_path.exists():
-            kept = [l for l in open(history_path) if json.loads(l)["step"] < resume_step and not json.loads(l).get("final", False)]
-            with open(history_path, "w") as f:
-                f.writelines(kept)
     elif args.initial_prompt:
         initial_ids = tokenizer.encode(args.initial_prompt, return_tensors="pt", add_special_tokens=False).squeeze(0)
         print(f"Initial prompt: {args.initial_prompt!r} ({len(initial_ids)} tokens)")
@@ -85,6 +79,14 @@ def main() -> None:
 
     print(f"\n--- GCG Search ({args.num_steps} steps) ---")
     history_path = output_dir / "history.jsonl"
+
+    if args.resume and history_path.exists():
+        with open(history_path) as f:
+            existing = [json.loads(l) for l in f]
+        overlap = [e for e in existing if e["step"] >= resume_step]
+        if overlap:
+            print(f"WARNING: history.jsonl has {len(overlap)} entries at step >= {resume_step}. "
+                  f"This may indicate a previous interrupted resume. Consider cleaning the file.")
 
     for step_data in gcg_search(
         model, tokenizer,
