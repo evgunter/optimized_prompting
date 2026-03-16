@@ -80,6 +80,14 @@ def main() -> None:
     print(f"\n--- GCG Search ({args.num_steps} steps) ---")
     history_path = output_dir / "history.jsonl"
 
+    if args.resume and history_path.exists():
+        with open(history_path) as f:
+            existing = [json.loads(l) for l in f]
+        overlap = [e for e in existing if e["step"] >= resume_step]
+        if overlap:
+            print(f"WARNING: history.jsonl has {len(overlap)} entries at step >= {resume_step}. "
+                  f"This may indicate a previous interrupted resume. Consider cleaning the file.")
+
     for step_data in gcg_search(
         model, tokenizer,
         initial_ids=initial_ids,

@@ -184,10 +184,11 @@ def gcg_search(
         best_idx = all_losses.argmin()
         current_ids = candidates[best_idx].clone()
 
-    # Yield final state after the last replacement
+    # Yield final state after the last replacement (same step as last iteration,
+    # since this represents the result of that iteration's replacement)
     final_text = tokenizer.decode(current_ids, skip_special_tokens=True)
     yield {
-        "step": start_step + num_steps,
+        "step": start_step + num_steps - 1,
         "loss": loss_history[-1],
         "token_ids": current_ids.tolist(),
         "text": final_text,

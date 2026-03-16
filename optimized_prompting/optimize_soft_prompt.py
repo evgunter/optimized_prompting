@@ -89,6 +89,14 @@ def main() -> None:
     print(f"\n--- Optimizing ({args.num_steps} steps) ---")
     history_path = output_dir / "history.jsonl"
 
+    if args.resume and history_path.exists():
+        with open(history_path) as f:
+            existing = [json.loads(l) for l in f]
+        overlap = [e for e in existing if e["step"] >= resume_step]
+        if overlap:
+            print(f"WARNING: history.jsonl has {len(overlap)} entries at step >= {resume_step}. "
+                  f"This may indicate a previous interrupted resume. Consider cleaning the file.")
+
     for step_data in optimizer.optimize(
         target_text=target_text, lr=args.lr, num_steps=args.num_steps, start_step=resume_step,
     ):

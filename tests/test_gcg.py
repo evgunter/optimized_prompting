@@ -92,6 +92,6 @@ class TestGCGSearch:
         assert len(steps) == num_steps + 1
         final = steps[-1]
         assert final.get("final") is True
-        assert final["step"] == num_steps
+        assert final["step"] == num_steps - 1
         assert "token_ids" in final
         assert "text" in final
