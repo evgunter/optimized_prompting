@@ -34,7 +34,7 @@ def main() -> None:
     parser.add_argument("--model", default="facebook/opt-125m", help="Model name")
     parser.add_argument("--num-tokens", type=int, default=20, help="Number of soft tokens")
     parser.add_argument("--lr", type=float, default=1e-2, help="Learning rate")
-    parser.add_argument("--num-steps", type=int, default=100, help="Optimization steps")
+    parser.add_argument("--num-steps", type=int, default=100, help="Target total step count")
     parser.add_argument("--device", default="cpu", help="Device")
     parser.add_argument("--dtype", default="float32", help="Dtype")
     parser.add_argument("--checkpoint-every", type=int, default=10, help="Save checkpoint every N steps")
@@ -86,7 +86,12 @@ def main() -> None:
         resume_step = ckpt["step"] + 1
         print(f"Resumed from checkpoint {args.resume} (step {ckpt['step']}, loss={ckpt['loss']:.4f})")
 
-    print(f"\n--- Optimizing ({args.num_steps} steps) ---")
+    remaining_steps = args.num_steps - resume_step
+    if remaining_steps <= 0:
+        print(f"Already at step {resume_step - 1} >= target {args.num_steps}. Nothing to do.")
+        return
+
+    print(f"\n--- Optimizing (steps {resume_step}-{args.num_steps - 1}, {remaining_steps} remaining) ---")
     history_path = output_dir / "history.jsonl"
 
     if args.resume and history_path.exists():
@@ -98,7 +103,7 @@ def main() -> None:
                   f"This may indicate a previous interrupted resume. Consider cleaning the file.")
 
     for step_data in optimizer.optimize(
-        target_text=target_text, lr=args.lr, num_steps=args.num_steps, start_step=resume_step,
+        target_text=target_text, lr=args.lr, num_steps=remaining_steps, start_step=resume_step,
     ):
         step = step_data["step"]
         loss = step_data["loss"]
