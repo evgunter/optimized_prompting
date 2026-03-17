@@ -10,6 +10,7 @@ from transformers import AutoModelForCausalLM, AutoTokenizer
 from optimized_prompting.config import Config
 from optimized_prompting.soft_prompt import SoftPromptOptimizer
 from optimized_prompting.gcg import nearest_neighbor_decode, gcg_search
+from optimized_prompting.loss import prompt_loss
 
 
 def run_demo(config: Config | None = None) -> dict:
@@ -89,7 +90,8 @@ def run_demo(config: Config | None = None) -> dict:
     # Step 2: GCG refinement
     target_ids = tokenizer.encode(target_text, return_tensors="pt", add_special_tokens=False).squeeze(0)
     print(f"\n--- GCG Search ({config.gcg_steps} steps) ---")
-    print(f"Initializing from text: {nn_text!r}")
+    init_loss = prompt_loss(model, nn_ids, target_ids)
+    print(f"Initializing from text: {nn_text!r} (loss={init_loss:.4f})")
 
     gcg_dir = experiment_dir / "gcg"
     gcg_dir.mkdir(exist_ok=True)
@@ -107,12 +109,10 @@ def run_demo(config: Config | None = None) -> dict:
         step = step_data["step"]
         loss = step_data["loss"]
         text = step_data["text"]
-        is_final = step_data.get("final", False)
         last_gcg = step_data
 
-        if step % 10 == 0 or is_final:
-            label = "FINAL" if is_final else f"GCG step {step}"
-            print(f"{label}: loss={loss:.4f} | {text!r}")
+        if step % 10 == 0 or step == config.gcg_steps - 1:
+            print(f"GCG step {step}: loss={loss:.4f} | {text!r}")
 
         with open(gcg_history_path, "a") as f:
             f.write(json.dumps(step_data) + "\n")

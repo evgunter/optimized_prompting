@@ -2,6 +2,30 @@
 
 import torch
 from torch import Tensor
+from transformers import PreTrainedModel
+
+
+def prompt_loss(model: PreTrainedModel, prompt_ids: Tensor, target_ids: Tensor) -> float:
+    """Evaluate the loss of prompt_ids on target_ids.
+
+    Args:
+        model: HuggingFace causal LM.
+        prompt_ids: 1-D tensor of prompt token IDs.
+        target_ids: 1-D tensor of target token IDs.
+
+    Returns:
+        Scalar loss value.
+    """
+    device = next(model.parameters()).device
+    prompt_ids = prompt_ids.to(device)
+    target_ids = target_ids.to(device)
+
+    input_ids = torch.cat([prompt_ids, target_ids]).unsqueeze(0)
+    labels = make_labels(len(prompt_ids), target_ids).unsqueeze(0)
+
+    with torch.no_grad():
+        out = model(input_ids=input_ids, labels=labels, use_cache=False)
+    return out.loss.item()
 
 
 def make_labels(num_prompt_tokens: int, target_ids: Tensor) -> Tensor:

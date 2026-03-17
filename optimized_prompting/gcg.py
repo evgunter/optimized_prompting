@@ -50,10 +50,10 @@ def gcg_search(
     Yields a dict at each step with the current state. All printing and
     file I/O is the caller's responsibility.
 
-    During the loop, each yielded dict shows the state BEFORE replacement
-    at that step. After the loop, a final dict is yielded with ``final=True``
-    containing the post-replacement token IDs (its loss is carried over from
-    the last iteration).
+    Each yielded dict contains the post-replacement token IDs and the loss
+    of those tokens (evaluated via an extra forward pass). This means the
+    yielded state at step N is the result of step N's optimization, and
+    resuming from step N's token_ids should continue at step N+1.
 
     Args:
         model: HuggingFace causal LM.
@@ -68,7 +68,6 @@ def gcg_search(
 
     Yields:
         Dict with keys: step, loss, token_ids, text.
-        The final yielded dict also has ``final: True``.
     """
     device = next(model.parameters()).device
     embed_layer = model.get_input_embeddings()
@@ -82,7 +81,6 @@ def gcg_search(
 
     num_prompt = len(current_ids)
     num_optim = num_prompt  # all prompt positions are modifiable
-    loss_history: list[float] = []
 
     for step in range(num_steps):
         # Step 1: Embed current tokens with grad enabled
@@ -106,15 +104,6 @@ def gcg_search(
         loss = outputs.loss
         assert loss is not None
         loss_val = loss.item()
-        loss_history.append(loss_val)
-
-        decoded_text = tokenizer.decode(current_ids, skip_special_tokens=True)
-        yield {
-            "step": start_step + step,
-            "loss": loss_val,
-            "token_ids": current_ids.tolist(),
-            "text": decoded_text,
-        }
 
         # Step 3: Backward to get gradients w.r.t. prompt embeddings
         loss.backward()
@@ -182,15 +171,14 @@ def gcg_search(
 
         # Step 7: Keep the best candidate
         best_idx = all_losses.argmin()
+        best_loss = all_losses[best_idx].item()
         current_ids = candidates[best_idx].clone()
 
-    # Yield final state after the last replacement (same step as last iteration,
-    # since this represents the result of that iteration's replacement)
-    final_text = tokenizer.decode(current_ids, skip_special_tokens=True)
-    yield {
-        "step": start_step + num_steps - 1,
-        "loss": loss_history[-1],
-        "token_ids": current_ids.tolist(),
-        "text": final_text,
-        "final": True,
-    }
+        # Yield post-replacement state with the candidate's evaluated loss
+        decoded_text = tokenizer.decode(current_ids, skip_special_tokens=True)
+        yield {
+            "step": start_step + step,
+            "loss": best_loss,
+            "token_ids": current_ids.tolist(),
+            "text": decoded_text,
+        }

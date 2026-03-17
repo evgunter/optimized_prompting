@@ -22,7 +22,7 @@ def main() -> None:
                        help="Path to a history.jsonl file to resume from")
     parser.add_argument("--topk", type=int, default=256, help="Top-k candidates per position")
     parser.add_argument("--batch-size", type=int, default=512, help="Candidate batch size")
-    parser.add_argument("--num-steps", type=int, default=500, help="Number of GCG steps")
+    parser.add_argument("--num-steps", type=int, default=500, help="Target total step count")
     parser.add_argument("--device", default="cpu", help="Device")
     parser.add_argument("--dtype", default="float32", help="Dtype")
     parser.add_argument("--output-dir", type=Path, default=None, help="Output directory")
@@ -65,8 +65,8 @@ def main() -> None:
     resume_step = 0
     if args.resume:
         with open(args.resume) as f:
-            lines = f.readlines()
-        last = json.loads(lines[-1])
+            entries = [json.loads(l) for l in f]
+        last = entries[-1]
         initial_ids = torch.tensor(last["token_ids"], dtype=torch.long)
         resume_step = last["step"] + 1
         print(f"Resumed from {args.resume} (step {last['step']}, loss={last['loss']:.4f})")
@@ -77,7 +77,12 @@ def main() -> None:
         initial_ids = torch.randint(0, model.config.vocab_size, (args.random,))
         print(f"Random init ({args.random} tokens): {tokenizer.decode(initial_ids, skip_special_tokens=True)!r}")
 
-    print(f"\n--- GCG Search ({args.num_steps} steps) ---")
+    remaining_steps = args.num_steps - resume_step
+    if remaining_steps <= 0:
+        print(f"Already at step {resume_step - 1} >= target {args.num_steps}. Nothing to do.")
+        return
+
+    print(f"\n--- GCG Search (steps {resume_step}-{args.num_steps - 1}, {remaining_steps} remaining) ---")
     history_path = output_dir / "history.jsonl"
 
     if args.resume and history_path.exists():
@@ -94,17 +99,15 @@ def main() -> None:
         target_ids=target_ids,
         topk=args.topk,
         batch_size=args.batch_size,
-        num_steps=args.num_steps,
+        num_steps=remaining_steps,
         start_step=resume_step,
     ):
         step = step_data["step"]
         loss = step_data["loss"]
         text = step_data["text"]
-        is_final = step_data.get("final", False)
 
-        if step % 10 == 0 or is_final:
-            label = "FINAL" if is_final else f"Step {step}"
-            print(f"{label}: loss={loss:.4f} | {text!r}")
+        if step % 10 == 0 or step == args.num_steps - 1:
+            print(f"Step {step}: loss={loss:.4f} | {text!r}")
 
         with open(history_path, "a") as f:
             f.write(json.dumps(step_data) + "\n")

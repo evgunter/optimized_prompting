@@ -62,13 +62,11 @@ class TestGCGSearch:
             tiny_model, tiny_tokenizer, initial_ids, target_ids,
             topk=32, batch_size=16, num_steps=10,
         ))
-        # Filter out the final entry to get per-step losses
-        iteration_steps = [s for s in steps if not s.get("final", False)]
-        losses = [s["loss"] for s in iteration_steps]
+        losses = [s["loss"] for s in steps]
         # Loss should generally decrease (compare first to last)
         assert losses[-1] <= losses[0]
 
-    def test_loss_history_length(self, tiny_model, tiny_tokenizer):
+    def test_step_count(self, tiny_model, tiny_tokenizer):
         num_steps = 5
         initial_ids = torch.randint(0, tiny_model.config.vocab_size, (3,))
         target_ids = tiny_tokenizer.encode("Hi", return_tensors="pt", add_special_tokens=False).squeeze(0)
@@ -76,11 +74,11 @@ class TestGCGSearch:
             tiny_model, tiny_tokenizer, initial_ids, target_ids,
             topk=16, batch_size=8, num_steps=num_steps,
         ))
-        # num_steps iteration entries + 1 final entry
-        iteration_steps = [s for s in steps if not s.get("final", False)]
-        assert len(iteration_steps) == num_steps
+        assert len(steps) == num_steps
+        assert [s["step"] for s in steps] == list(range(num_steps))
 
-    def test_final_entry(self, tiny_model, tiny_tokenizer):
+    def test_yields_post_replacement_state(self, tiny_model, tiny_tokenizer):
+        """Each yielded entry should contain post-replacement token_ids."""
         num_steps = 3
         initial_ids = torch.randint(0, tiny_model.config.vocab_size, (5,))
         target_ids = tiny_tokenizer.encode("Hi", return_tensors="pt", add_special_tokens=False).squeeze(0)
@@ -88,10 +86,39 @@ class TestGCGSearch:
             tiny_model, tiny_tokenizer, initial_ids, target_ids,
             topk=16, batch_size=8, num_steps=num_steps,
         ))
-        # Total entries: num_steps + 1 (final)
-        assert len(steps) == num_steps + 1
-        final = steps[-1]
-        assert final.get("final") is True
-        assert final["step"] == num_steps - 1
-        assert "token_ids" in final
-        assert "text" in final
+        assert len(steps) == num_steps
+        # Each step should differ from the previous by exactly 1 token
+        for i in range(1, len(steps)):
+            diffs = sum(1 for a, b in zip(steps[i-1]["token_ids"], steps[i]["token_ids"]) if a != b)
+            assert diffs <= 1
+        # First step should differ from initial by exactly 1 token
+        diffs = sum(1 for a, b in zip(initial_ids.tolist(), steps[0]["token_ids"]) if a != b)
+        assert diffs == 1
+
+    def test_resume_produces_correct_continuation(self, tiny_model, tiny_tokenizer):
+        """Resuming from step N's token_ids at start_step=N+1 should not duplicate data."""
+        torch.manual_seed(42)
+        initial_ids = torch.randint(0, tiny_model.config.vocab_size, (5,))
+        target_ids = tiny_tokenizer.encode("Hi", return_tensors="pt", add_special_tokens=False).squeeze(0)
+
+        # Run 5 steps
+        torch.manual_seed(42)
+        steps = list(gcg_search(
+            tiny_model, tiny_tokenizer, initial_ids, target_ids,
+            topk=16, batch_size=8, num_steps=5,
+        ))
+
+        # Resume from step 2's output
+        resume_ids = torch.tensor(steps[2]["token_ids"])
+        torch.manual_seed(99)  # different seed — just checking structure, not exact match
+        resumed = list(gcg_search(
+            tiny_model, tiny_tokenizer, resume_ids, target_ids,
+            topk=16, batch_size=8, num_steps=2, start_step=3,
+        ))
+
+        assert len(resumed) == 2
+        assert resumed[0]["step"] == 3
+        assert resumed[1]["step"] == 4
+        # Step 3 should differ from the resume point by exactly 1 token
+        diffs = sum(1 for a, b in zip(steps[2]["token_ids"], resumed[0]["token_ids"]) if a != b)
+        assert diffs == 1
