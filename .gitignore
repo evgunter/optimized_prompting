@@ -2,3 +2,4 @@
 **__pycache__**
 CLAUDE.md
 .model-cache/
+*.pre_transform
