@@ -1,5 +1,5 @@
-*.egg-info
+.venv/
 **__pycache__**
 CLAUDE.md
 .model-cache/
-.experiments/
+*.pre_transform

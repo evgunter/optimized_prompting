@@ -1,0 +1,56 @@
+{
+  "warm_start": {
+    "n_runs": 10,
+    "step_0_loss": {
+      "mean": 5.465552949905396,
+      "std": 0.39977475601952694,
+      "min": 4.3277740478515625,
+      "max": 5.591972827911377
+    },
+    "final_loss": {
+      "mean": 0.6654203817248344,
+      "std": 0.31899245436334955,
+      "min": 0.2241918295621872,
+      "max": 1.1767029762268066
+    },
+    "final_texts": [
+      " ConversationexternalActionCode Howell Malt crashes over lazy dog playbook Warcraft The The quick brown fox jumps antidepressWhen HowThe",
+      " Indies nude': VIDEO visual slain\":[{\" quick brown fox-Jump overatsphis beside lazy dog\u24d8.(",
+      " Ped fox Safety CollectionFAQ Concern the quick brown Fox jumps over LanCA traversstrip lazy dog:\"\"",
+      " Timber fox Overours':comments The quickBrown says milit maze misleading dogwalk jumped lazyQuestion Abstract \"",
+      " straight fox sexually alerts Sharedaysanch quick brown Univ Core Gro jump dog overth lazy boughtstract.(",
+      " tug fox overades the Homs lazykieiod \u00d7 exagger': How Quick brown jumped lazy dog plung\n",
+      " Lake fox KO Getty Volcano classificationethe quick brown fox jump changes extends Jos over the lazy dog':\"\"",
+      " Lep jumps Overiqu-'theThe quick brown Fox Jump frontier roundup hawk sweeps over lazy dog West=\"",
+      "pr fox leapsoverCBC%\" Apr swift brown News leader to Officials depiction blaze jumped lazy dog\u00f1a (",
+      " WC Result movie coronstra \ufffd},{\" quick brown Fox jumpseers slow dog buried beyond lazy leapt over\n"
+    ]
+  },
+  "random_start": {
+    "n_runs": 10,
+    "step_0_loss": {
+      "mean": 7.004562902450561,
+      "std": 0.21814282621384729,
+      "min": 6.613409996032715,
+      "max": 7.267740726470947
+    },
+    "final_loss": {
+      "mean": 0.6328642994165421,
+      "std": 0.1737226410221322,
+      "min": 0.3851810097694397,
+      "max": 0.8998602628707886
+    },
+    "final_texts": [
+      "PLA\":\"\"},{\"etherea pestic BriefTimihBrown fox Jump Over lazy Dogthe Quickbrown Push beyond Rosenstein",
+      " cartelWTthumbnails threatalphulingThe Quick Brown FoxJumpOver Mas Parkway lazy dog parachuteSpoiler profiling",
+      "Room Quick Browne lazy dog brown fox jump over receivesenne SerieLoader Lima --( Canalovers explained.\"",
+      "Recentothermal Releases Garrison Above lazy Dog Feed jumperOn\"},\"\ufffd\ufffdicksovers Quick brown Fox orange hurdle exploit",
+      " lighter fox retention wolf jumps overbur lazy dog VIEW;}Mon quick\u2605\u2605\u2010vs A fastbrown\n",
+      " Tours lazyRex climbs above lazy dog=\"\"},\"mal meshTHEtoc QuickBrown jumpOver Brown fox sync",
+      " THE Quick Browns jumps OVER Valleybrown fox over lazy dog).[2 (-Rosollen Scorpion Jump diffusion\">",
+      " overnightbrownFoxVers Receiver muralTwquick FoxJump Dip Overthe quick brown lazyDog Haz Ecology restart",
+      "enable ratingsA Emily ================================================================= brown fox jump over\"}],\" Quick Brown stumblepool adjacent lazy dog closes before feeding",
+      " standoff interstate THE quick brown foxjump over THE fox crosses lazy dogPRE Toledo BreakfastNeardylib Unity Field"
+    ]
+  }
+}
