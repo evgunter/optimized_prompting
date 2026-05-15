@@ -23,6 +23,14 @@ pip install -e ".[dev]"
 python -m optimized_prompting.demo
 ```
 
+## Experiment data
+
+The GCG warm-start comparison artifacts under `.experiments/warm-start-comparison/` (run histories and analysis plots, ~135 MB total) are LFS-tracked and excluded from default clones. To fetch them:
+
+```bash
+git -c lfs.fetchexclude= lfs pull
+```
+
 ## Development
 
 ```bash
