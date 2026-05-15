@@ -1,3 +1,4 @@
 *.jsonl filter=lfs diff=lfs merge=lfs -text
 *.pt filter=lfs diff=lfs merge=lfs -text
+.experiments/warm-start-comparison/**/*.html filter=lfs diff=lfs merge=lfs -text
 *.pre_transform

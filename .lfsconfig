@@ -1,0 +1,2 @@
+[lfs]
+    fetchexclude = .experiments/warm-start-comparison/**

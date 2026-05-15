@@ -4,3 +4,8 @@ CLAUDE.md
 .model-cache/
 *.pre_transform
 utaaalm/
+/.experiments/*/
+!/.experiments/warm-start-comparison/
+*.egg-info/
+*.swp
+target.txt
