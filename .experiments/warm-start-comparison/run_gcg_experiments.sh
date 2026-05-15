@@ -1,7 +1,7 @@
 #!/bin/bash
 set -e
 
-cd /Users/ev/.mng/worktrees/update-e53b84366cd24500b4d4422a4ab8c705
+cd "$(dirname "$0")/../.."
 
 WARM_PROMPT=" John fox Over In John Matt simple Ch brown scJust chicken How dog brown jumped lazy bringing 15The"
 TARGET=/tmp/target.txt
