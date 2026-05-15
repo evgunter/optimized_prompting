@@ -1,3 +1,5 @@
+(this file is LLM-generated! it seems broadly right but it almost certainly contains mistakes and should not be blindly trusted)
+
 ## Overview
 
 This project optimizes soft prompt embeddings using gradient descent, then recovers discrete text tokens from those embeddings using [Greedy Coordinate Gradient (GCG)](https://arxiv.org/abs/2307.15043) search.
